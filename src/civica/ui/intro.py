@@ -11,7 +11,8 @@ _ABOUT: Final = (
 )
 _ASK_HEADING: Final = "How to use Civica"
 _ASK: Final = "You can ask about specific subjects or you can ask for general coaching. The coach tracks your progress and mastery to ensure that you are learning all five themes."
-_UNSURE: Final = "Not sure what to ask? Press **Teach me** or **Quiz me** at the top."
+_UNSURE: Final = "Not sure what to ask? Click **Teach me** or **Quiz me** at the top."
+_MASTERY: Final = "Monitor your progress: Click **Mastery** (chart) icon."
 _EXAMPLES_HEADING: Final = "Try one of these"
 _EXAMPLES: Final = (
     "Start coaching me for this exam",
@@ -31,7 +32,7 @@ def draw_intro() -> None:
     """Draw the intro text; the card and the dialog share it."""
     ui.label(INTRO_TITLE).classes("text-h6")
     ui.markdown(_ABOUT)
-    ui.markdown(f"**{_ASK_HEADING}**\n\n{_ASK}\n\n{_UNSURE}")
+    ui.markdown(f"**{_ASK_HEADING}**\n\n{_ASK}\n\n{_UNSURE}\n\n{_MASTERY}")
     ui.markdown(f"**{_EXAMPLES_HEADING}**\n\n{_bullets(_EXAMPLES)}")
 
 

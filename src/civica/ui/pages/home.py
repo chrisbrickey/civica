@@ -4,7 +4,7 @@ import logging
 
 from nicegui import ui
 
-from civica.ui.auth import HOME_PATH, LOGIN_PATH, current_user, sign_out
+from civica.ui.auth import HOME_PATH, LOGIN_PATH, MASTERY_PATH, current_user, log_out
 from civica.ui.deps import AppDeps
 from civica.ui.intro import build_intro_dialog_button
 from civica.ui.pages import coach
@@ -22,15 +22,16 @@ def register(deps: AppDeps) -> None:
             ui.navigate.to(LOGIN_PATH)
             return
 
-        def log_out() -> None:
-            logger.info("sign_out user_id=%s", user.user_id)
-            sign_out()
-            ui.navigate.to(LOGIN_PATH)
-
         with ui.header().classes("items-center justify-between"):
             ui.label(f"Signed in as {user.username}")
             with ui.row().classes("items-center"):
                 build_intro_dialog_button()
+                with (
+                    ui.button(icon="insights", on_click=lambda: ui.navigate.to(MASTERY_PATH))
+                    .props("flat round color=white")
+                    .mark("mastery-open")
+                ):
+                    ui.tooltip("Mastery")
                 quick_actions = ui.row().classes("items-center no-wrap")
-                ui.button("Log out", on_click=log_out).mark("logout")
+                ui.button("Log out", on_click=lambda: log_out(user.user_id, logger)).mark("logout")
         await coach.render(deps, user.user_id, quick_actions)

@@ -6,7 +6,7 @@ routes being created when called rather than on import."""
 
 from civica.ui.auth import install_auth_middleware
 from civica.ui.deps import AppDeps
-from civica.ui.pages import account, home
+from civica.ui.pages import account, home, mastery
 
 
 def register_pages(deps: AppDeps) -> None:
@@ -14,3 +14,4 @@ def register_pages(deps: AppDeps) -> None:
     install_auth_middleware()
     account.register(deps)
     home.register(deps)
+    mastery.register(deps)

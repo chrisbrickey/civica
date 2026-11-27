@@ -77,7 +77,7 @@ START ─► route_input
 ```
 
 - `answer` is an input from the learner that demonstrates mastery of some piece of content, for example when the user selects an option for a quiz question.
-- `mastery` is calculated as a proportional penalty. A wrong answer costs as much as a correct answer earns. So mastery scores moves up and down with recent performance.
+- `mastery` is the share of a theme's sections in which the learner has earned credit, weighted by section size.
 - In the case of quizzes and knowledge checks, scoring the learner's answers is synchronous without LLM assist because the correct answer and explanations were previously generated with the questions themselves.
 - Learners are free to skip a question and redirect the coach*. That will result in zero impact to their scores and mastery levels for that section of content.
 
@@ -221,15 +221,19 @@ _Notes: DATABASE_URL and TEST_DATABASE_URL variables are already populated and c
   uv run python -m civica.ui.app --dev    # adds a developer panel beside each coach response with tool calls, token counts, etc.
 ```
 
-**2. Sign in**
+**2. Create account and sign in**
 
-Create an account and sign in. Sessions can last for up to 14 days. Your study history and coaching memory persist across sessions.
+- Sessions can last for up to 14 days. Your study history and coaching memory persist across sessions.
+- A window displays with some tips on how to use Civica. The **?** icon re-displays this information.
 
-**3. Chat with the coach**
+**3. Learn**
 
 - Ask for a lesson or a quiz in your own words. **Teach me** and **Quiz me** buttons are shortcuts for those requests.
-- Submitting an answer to a quiz or knowledge check question updates your mastery by theme. A wrong answer shows the correct option and its explanation.
-- The **?** button in the header explains how to use Civica.
+- Submitting an answer to a quiz or knowledge check question updates your mastery by theme. A wrong answer displays the correct option and its explanation.
+
+**4. Monitor progress**
+
+- Click the **Mastery** chart icon to display your progress against each theme.
 
 
 ## Development

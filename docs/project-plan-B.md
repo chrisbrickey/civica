@@ -1687,7 +1687,7 @@ The formula, for each response drawn:
 
 ---
 
-## Step 17: Answers + derived mastery
+## ✅ Step 17: Answers + derived mastery
 
 **Goal:** Let the learner answer a quiz question in a later turn, log it, record mistakes, and recompute mastery deterministically. The planner has no scoring tool (autonomous planner step), so the model never supplies or scores an answer. A wrong answer shows the correct option and the explanation stored with the question when it was generated, with no extra model call. A mastery dashboard shows the learner all five themes and their mastery of each.
 
@@ -1774,6 +1774,7 @@ The formula, for each response drawn:
     - Tokens consumed by the critic were distinguished from the tokens consumed by generation of quiz questions so that those processes can be compared. That means that a new caller tag and profile for the critic (with same 8192 max token cap) was added.
     - A previous version of the plan included an `explain_answer` node making one grounded model call per incorrect answer, with a `sources` filter on `search`. This is no longer relevant because, as of Step 13, the app generates one explanation per question (why the correct option is right) at the same time that it generates the question. No extra model call is required and it would be very undesirable (increased cost and latency).
     - Added an `answer_scored` log line in the graph. Answer turns now get their own `turn_id`, so they log start and end lines like other turns.
+    - Added card layout (instead of list) and significant look/feel formatting to mastery page. Each card shows a mastery category that is derived from the truncated score: "Needs work" below 0.5, "On track" from 0.5 to below 0.8, "Mastered" at 0.8 and above.
     - Mastery algorithm was updated substantially. This significantly impacted the mastery code.
       - old: The initial plan calculated mastery as the correct share of the last 20 answers given by the learner. That results in a score that is completely independent from the multiple sections per theme.
       - new: The updated algorithm measures progress against the theme's corpus sections. So 100% requires credit in every section. Rules...
