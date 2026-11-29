@@ -8,6 +8,7 @@ from nicegui import ui
 from civica.domain.user import UserId
 from civica.ui.auth import HOME_PATH, LOGIN_PATH, REGISTER_PATH, sign_in
 from civica.ui.deps import AppDeps
+from civica.ui.theme import apply_page_background
 from civica.users.rules import SECRET_RULES, USERNAME_RULES, InvalidSecret, InvalidUsername
 from civica.users.service import UsernameTaken, normalize_username, verify
 from civica.users.service import register as register_user
@@ -76,6 +77,7 @@ def register(deps: AppDeps) -> None:
 
     @ui.page(LOGIN_PATH)
     def login_page() -> None:
+        apply_page_background()
         username = ui.input(USERNAME_LABEL).mark("username")
         password = ui.input(PASSWORD_LABEL, password=True).mark("password")
         error = ui.label().classes("text-negative")
@@ -100,6 +102,7 @@ def register(deps: AppDeps) -> None:
 
     @ui.page(REGISTER_PATH)
     def register_page() -> None:
+        apply_page_background()
         username = ui.input(USERNAME_LABEL).mark("username")
         ui.label(f"Use {USERNAME_RULES}.").classes("text-caption").mark("username-rules")
         password = ui.input(PASSWORD_LABEL, password=True).mark("password")

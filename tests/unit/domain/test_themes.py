@@ -1,4 +1,4 @@
-"""Unit tests for civica.domain.themes: Theme pydantic model and module constants."""
+"""Unit tests for civica.domain.themes"""
 
 import pytest
 

@@ -36,4 +36,4 @@ def test_missing_or_empty_secret_raises_with_guidance(
         session_secret()
 
     assert _ENV_VAR in str(error.value)
-    assert "See README for instructions on how to generate and store this secret" in str(error.value)
+    assert "See docs/DEVELOPMENT.md for instructions on how to generate and store this secret" in str(error.value)

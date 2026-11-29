@@ -11,6 +11,20 @@ from civica.domain.themes import EXAM_QUESTION_COUNTS
 from civica.graph.planner import read_mastery
 from civica.ui.auth import HOME_PATH, LOGIN_PATH, MASTERY_PATH, current_user, log_out
 from civica.ui.deps import AppDeps
+from civica.ui.theme import (
+    HEADER_CLASSES,
+    MASTERED_RING_NAME,
+    MASTERED_TEXT_NAME,
+    MUTED_TEXT_CLASS,
+    NEEDS_WORK_RING_NAME,
+    NEEDS_WORK_TEXT_NAME,
+    NOT_STARTED_RING_NAME,
+    NOT_STARTED_TEXT_NAME,
+    ON_TRACK_RING_NAME,
+    ON_TRACK_TEXT_NAME,
+    RING_TRACK_NAME,
+    apply_page_background,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -27,24 +41,24 @@ _MASTERED_MIN: Final = 0.8
 
 @dataclass(frozen=True)
 class _LevelStyle:
-    """A level's label and the Quasar colors its card uses."""
+    """A level's label and the theme color names its card uses."""
 
     label: str
     ring: str
     text: str
-    chip: str
 
 
 _LEVELS: Final = (
-    (_MASTERED_MIN, _LevelStyle("Mastered", ring="teal-7", text="teal-9", chip="bg-teal-1 text-teal-10")),
-    (_ON_TRACK_MIN, _LevelStyle("On track", ring="blue-7", text="blue-9", chip="bg-blue-1 text-blue-10")),
-    (0.0, _LevelStyle("Needs work", ring="orange-9", text="deep-orange-10", chip="bg-orange-1 text-deep-orange-10")),
+    (_MASTERED_MIN, _LevelStyle("Mastered", ring=MASTERED_RING_NAME, text=MASTERED_TEXT_NAME)),
+    (_ON_TRACK_MIN, _LevelStyle("On track", ring=ON_TRACK_RING_NAME, text=ON_TRACK_TEXT_NAME)),
+    (0.0, _LevelStyle("Needs work", ring=NEEDS_WORK_RING_NAME, text=NEEDS_WORK_TEXT_NAME)),
 )
-_NOT_STARTED_LEVEL: Final = _LevelStyle(_NOT_STARTED_TEXT, ring="grey-5", text="grey-8", chip="bg-grey-3 text-grey-9")
-_PAGE_BACKGROUND: Final = "background-color: #f5f6f8"
+_NOT_STARTED_LEVEL: Final = _LevelStyle(_NOT_STARTED_TEXT, ring=NOT_STARTED_RING_NAME, text=NOT_STARTED_TEXT_NAME)
 _RING_SIZE: Final = "112px"
-_RING_PROPS: Final = "thickness=0.18 track-color=grey-3"
+_RING_PROPS: Final = f"thickness=0.18 track-color={RING_TRACK_NAME}"
 _CARD_CLASSES: Final = "items-center text-center gap-3 p-6 rounded-xl shadow-sm"
+# Chips tint the level ring color, mixed into the white card.
+_CHIP_TINT_PERCENT: Final = 15
 _CHIP_CLASSES: Final = "text-caption text-weight-medium px-3 py-1 rounded-full"
 _PERCENT_STEP: Final = Decimal("1")
 _CARD_GRID_CLASSES: Final = "w-full grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-5"
@@ -57,6 +71,11 @@ _EXPLAINER: Final = (
     "100% means full credit in every section of that theme.",
     "Mastery is a guide for measuring progress. It is not a prediction of exam scores.",
 )
+
+
+def _chip_tint(level: _LevelStyle) -> str:
+    """Chip background: the ring color mixed into white."""
+    return f"background-color: color-mix(in srgb, var(--q-{level.ring}) {_CHIP_TINT_PERCENT}%, white)"
 
 
 def _level(mastery: float) -> _LevelStyle:
@@ -83,12 +102,13 @@ def register(deps: AppDeps) -> None:
 
     @ui.page(MASTERY_PATH)
     async def mastery_page() -> None:
+        apply_page_background()
         user = current_user()
         if user is None:
             ui.navigate.to(LOGIN_PATH)
             return
 
-        with ui.header().classes("items-center justify-between"):
+        with ui.header().classes(f"items-center justify-between {HEADER_CLASSES}"):
             ui.label(f"Signed in as {user.username}")
             with ui.row().classes("items-center"):
                 ui.button("Back to coach", on_click=lambda: ui.navigate.to(HOME_PATH)).props(
@@ -108,11 +128,10 @@ def register(deps: AppDeps) -> None:
             ui.label(_FAILED_TEXT).classes("text-negative")
             return
 
-        ui.query("body").style(_PAGE_BACKGROUND)
         with ui.column().classes("w-full max-w-6xl mx-auto px-6 py-10 gap-8"):
             with ui.column().classes("gap-1"):
                 ui.label(_HEADING).classes("text-h4 text-weight-bold")
-                ui.label(_SUBTITLE).classes("text-subtitle1 text-grey-8")
+                ui.label(_SUBTITLE).classes(f"text-subtitle1 {MUTED_TEXT_CLASS}")
             with ui.element("div").classes(_CARD_GRID_CLASSES):
                 for theme in EXAM_QUESTION_COUNTS:
                     value = mastery.get(theme)
@@ -124,8 +143,8 @@ def register(deps: AppDeps) -> None:
                         ).props(_RING_PROPS):
                             ui.label(_percent_text(shown)).classes(f"text-h5 text-weight-bold text-{level.text}")
                         ui.label(theme.display_name_fr).classes(_THEME_NAME_CLASSES)
-                        ui.label(level.label).classes(f"{_CHIP_CLASSES} {level.chip}")
-            with ui.column().classes("w-full gap-1 text-caption text-grey-8").mark("mastery-explainer"):
+                        ui.label(level.label).classes(f"{_CHIP_CLASSES} text-{level.text}").style(_chip_tint(level))
+            with ui.column().classes(f"w-full gap-1 text-caption {MUTED_TEXT_CLASS}").mark("mastery-explainer"):
                 ui.label(_EXPLAINER_TITLE).classes("text-weight-bold")
                 for line in _EXPLAINER:
                     ui.label(line)
