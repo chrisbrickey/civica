@@ -41,9 +41,8 @@ from tests.support.ui import (
 # ---------------------------------------------------------------------------
 
 _READ_FAILURE = "sample-read-failure"
-
-# The header uses the theme's primary color, so a button of that color would vanish into it.
-_HEADER_COLOR = "primary"
+_MASTERY_BUTTON_NAME = "Mastery"
+_HEADER_COLOR = "primary" # a button of this color will vanish into the header
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -105,6 +104,13 @@ async def test_intro_points_unsure_learners_to_teach_me_and_quiz_me(signed_in_us
     await signed_in_user.should_see(marker=INTRO_CARD_MARKER)
 
     assert _points_out_quick_actions(the(signed_in_user, marker)), "the intro should name Teach me and Quiz me together"
+
+
+@pytest.mark.parametrize("marker", [INTRO_CARD_MARKER, INTRO_DIALOG_MARKER], ids=["card", "dialog"])
+async def test_intro_points_learners_to_the_mastery_button(signed_in_user: User, marker: str) -> None:
+    await signed_in_user.should_see(marker=INTRO_CARD_MARKER)
+
+    assert _MASTERY_BUTTON_NAME in _text_in(the(signed_in_user, marker)), "the intro should name the Mastery button"
 
 
 @pytest.mark.parametrize("script", [_script_lesson, _script_reply], ids=["lesson", "reply"])

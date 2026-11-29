@@ -36,6 +36,12 @@ INTRO_OPEN_MARKER = "intro-open"
 INTRO_DIALOG_MARKER = "intro-dialog"
 INTRO_CLOSE_MARKER = "intro-close"
 
+MASTERY_PATH = "/mastery"
+MASTERY_OPEN_MARKER = "mastery-open"
+MASTERY_ROW_MARKER = "mastery-row"
+BACK_TO_COACH_MARKER = "back-to-coach"
+MASTERY_EXPLAINER_MARKER = "mastery-explainer"
+
 
 async def fill_sign_in_form(user: User, username: str, password: str) -> None:
     await user.open(auth.LOGIN_PATH)

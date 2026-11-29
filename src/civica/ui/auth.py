@@ -1,7 +1,9 @@
 """Browser sign-in state: auth middleware and helpers over NiceGUI's per-user storage."""
 
+import logging
+
 from fastapi.responses import RedirectResponse
-from nicegui import app
+from nicegui import app, ui
 from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.middleware import Middleware
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
@@ -11,6 +13,7 @@ from starlette.responses import Response
 from civica.domain.user import UserId
 
 HOME_PATH = "/"
+MASTERY_PATH = "/mastery"
 LOGIN_PATH = "/login"
 REGISTER_PATH = "/register"
 _NICEGUI_ASSETS_PREFIX = "/_nicegui/"
@@ -41,6 +44,13 @@ def sign_out() -> None:
 
     No impact to user account or coaching memory."""
     app.storage.user.clear()
+
+
+def log_out(user_id: UserId, logger: logging.Logger) -> None:
+    """Sign the browser out and go to the sign-in page, logging on the calling page's logger."""
+    logger.info("sign_out user_id=%s", user_id)
+    sign_out()
+    ui.navigate.to(LOGIN_PATH)
 
 
 class AuthMiddleware(BaseHTTPMiddleware):
