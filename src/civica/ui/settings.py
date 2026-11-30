@@ -19,6 +19,6 @@ def session_secret() -> str:
     if not secret:
         raise MissingSessionSecret(
             f"{_SESSION_SECRET_ENV_VAR} must be set to run the web app. "
-            f"See README for instructions on how to generate and store this secret."
+            f"See docs/DEVELOPMENT.md for instructions on how to generate and store this secret."
         )
     return secret
