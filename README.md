@@ -4,6 +4,10 @@ Civica is an LLM-enabled learning coach that prepares users for the [civics exam
 
 Civica draws content and cites sources exclusively from the official study materials published by le Ministère de l'Intérieur, captured and embedded by Civica's ingestion pipeline. A critic pass rejects any question the source text does not support to avoid reliance on freeform LLM knowledge.
 
+<p align="center">
+  <img src="docs/images/civica-coaching-screenshot.jpg" alt="Civica coaching page showing a lesson followed by a comprehension check" width="600">
+</p>
+
 
 _A note on motivation: My primary reason for building Civica was to work on agentic memory and self-improvement. Civica's ideal use case is preparation across the entire embedded corpus. So, although it uses RAG, my focus on this project is not the optimization of chunk embedding and retrieval. See [Luminary RAG app](https://github.com/chrisbrickey/luminary) for RAG optimization techniques including a custom evaluation harness._
 
@@ -34,6 +38,8 @@ To run on your local machine, see [Dev Guide](docs/DEVELOPMENT.md) for setup ins
 **3. Monitor progress**
 
 Click the **Mastery** chart icon to display your progress against each theme.
+
+<img src="docs/images/civica-mastery-screenshot.jpg" alt="Civica mastery page showing progress cards for each exam theme" width="600">
 
 
 ## Architecture
