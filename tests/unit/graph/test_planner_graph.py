@@ -95,6 +95,7 @@ UNKNOWN_KIND = "sample-unknown-kind"
 UNKNOWN_TOOL = "sample-unknown-tool"
 SAMPLE_ARG_VALUE = "sample-arg-value"
 SUMMARY = "sample-session-summary"
+OFF_TOPIC_REPLY = "Civica only covers the civics exam. It is not intended for general chat."
 
 # Provider metadata on replies
 NODES_LOGGER = "civica.graph.nodes"
@@ -371,6 +372,18 @@ class TestStepBound:
         assert lesson.context_chunks
         assert {c.chunk.theme for c in lesson.context_chunks} == {SUGGESTED_THEME}
         assert (SUGGESTED_THEME.display_name_fr, SUGGESTED_THEME) in planner_fakes.retriever.calls
+
+
+class TestOffTopicTurn:
+    """An off-topic request ends with the steering reply and no content."""
+
+    def test_reply_only_with_no_lesson_or_quiz(self, planner_fakes: PlannerFakes) -> None:
+        state = _run(planner_fakes, _scripted(final_message(OFF_TOPIC_REPLY)))
+
+        assert state[HALT_REASON] == HaltReason.FINAL_MESSAGE
+        assert state[REPLY] == OFF_TOPIC_REPLY
+        assert state[LESSON] is None
+        assert state[QUIZ_QUESTIONS] == []
 
 
 def _with_stop(message: AIMessage, metadata: dict[str, Any]) -> AIMessage:  # type: ignore[explicit-any]

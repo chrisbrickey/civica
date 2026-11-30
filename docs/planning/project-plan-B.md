@@ -1685,6 +1685,40 @@ The formula, for each response drawn:
     - A model call with no caller tag is counted under untagged rather than dropped.
     - The check-in was completed with a measurement script rather than by hand. Results and decisions are documented above in the check-in section.
 
+### Prompt Optimization 2026-12-05
+
+The above token measurement runs surfaced some quality and performance issued that could be addressed by a prompt update: short final reply, off-topic steer, brief lessons via teach. I addressed this issues and bumped the planner prompt from `v008` to `v010` (iterated through interim `v009`).
+
+**Validation Results:**
+Median output tokens per turn decreased 25% (1,055 to 791).
+Median model call latency decreased 17% (12.4s to 10.3s).
+
+- Run characteristics: Both the baseline run and the v9 run used 5 scenarios, critic on, and claude-sonnet-5. Caps remained stable: 2048 planner, 2048 explanation, 8192 quiz and critic.
+- Accounting: 0 problems. The saved totals and the developer panel match the raw API usage on every turn.
+- Other code changes: Some non-prompt code changes landed between the two runs.
+  - The token measurement script now expects a check (quiz and critic calls) after full lessons.
+  - Scoring and master code were added.
+  - Critic calls are now counted under their own caller instead of under quiz. This changes only the accounting.
+
+Average turn time (sum of model call times):
+
+| Turn type | Baseline | `planner-v010` |
+|---|---|---|
+| Full lesson | 15.2s | 12.4s |
+| Brief lesson | 7.4s | 4.5s |
+| Quiz | 16.9s | 13.7s |
+| Check | 12.2s | 11.2s |
+| Hard lesson | 18.6s | 11.6s |
+| Reply only | 6.0s | 4.8s |
+
+Totals per turn:
+
+| Per turn | Baseline median | Baseline max | `planner-v010` median | `planner-v010` max |
+|---|---|---|---|---|
+| Output tokens | 1,055 | 3,226 | 791 (-25%) | 2,602 (-19%) |
+| Input tokens | 6,661 | 14,118 | 6,647 (0%) | 14,600 (+3%) |
+| Model latency | 12.4s | 31.1s | 10.3s (-17%) | 26.2s (-16%) |
+
 ---
 
 ## ✅ Step 17: Answers + derived mastery
