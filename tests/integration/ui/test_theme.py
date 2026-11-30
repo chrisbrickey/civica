@@ -1,0 +1,134 @@
+"""Integration tests for the comprehensive color scheme across web app."""
+
+from typing import Final
+
+import pytest
+from nicegui.testing import User
+
+from civica.ui.auth import HOME_PATH, LOGIN_PATH, REGISTER_PATH
+from tests.support.coach import the
+from tests.support.theme import (
+    background,
+    brand_colors,
+    button_text_color,
+    header,
+    page_background,
+    shipped_css,
+)
+from tests.support.ui import (
+    BACK_TO_COACH_MARKER,
+    INTRO_OPEN_MARKER,
+    LOGOUT_MARKER,
+    MASTERY_OPEN_MARKER,
+    MASTERY_PATH,
+    PROMPT_INPUT_MARKER,
+    QUIZ_ME_MARKER,
+    TEACH_ME_MARKER,
+)
+
+# ---------------------------------------------------------------------------
+# Constants
+# ---------------------------------------------------------------------------
+
+_PRIMARY: Final = "#2d4a8a"
+_HEADER: Final = "#1b2a4e"
+_PAGE: Final = "#edf1f7"
+_WHITE: Final = "#ffffff"
+_LESSON_BUBBLE: Final = "#d5e3f6"
+_LEARNER_BUBBLE: Final = "#dfe5ef"
+_QUIZ_OUTLINE: Final = "#7f9fd4"
+_BUBBLE_TEXT: Final = "#14213d"
+_OLD_BUBBLE: Final = "#81c784"
+
+_SIGNED_IN_PATHS: Final = (HOME_PATH, MASTERY_PATH)
+_SIGNED_OUT_PATHS: Final = (LOGIN_PATH, REGISTER_PATH)
+_COACH_COLORS: Final = {
+    "lesson bubble": _LESSON_BUBBLE,
+    "learner bubble": _LEARNER_BUBBLE,
+    "quiz outline and hook": _QUIZ_OUTLINE,
+    "bubble text": _BUBBLE_TEXT,
+}
+_HEADER_BUTTONS: Final = (
+    (HOME_PATH, INTRO_OPEN_MARKER),
+    (HOME_PATH, MASTERY_OPEN_MARKER),
+    (HOME_PATH, TEACH_ME_MARKER),
+    (HOME_PATH, QUIZ_ME_MARKER),
+    (HOME_PATH, LOGOUT_MARKER),
+    (MASTERY_PATH, BACK_TO_COACH_MARKER),
+    (MASTERY_PATH, LOGOUT_MARKER),
+)
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+async def _open(user: User, path: str) -> None:
+    """Open a signed-in page and wait until its header is drawn."""
+    await user.open(path)
+    await user.should_see(marker=LOGOUT_MARKER)
+
+
+# ---------------------------------------------------------------------------
+# App-wide colors
+# ---------------------------------------------------------------------------
+
+
+async def test_quasar_primary(ui_user: User) -> None:
+    await ui_user.open(LOGIN_PATH)
+
+    assert brand_colors().get("primary") == _PRIMARY
+
+
+@pytest.mark.parametrize("path", _SIGNED_IN_PATHS, ids=["coach", "mastery"])
+async def test_the_header_is_navy(signed_in_user: User, path: str) -> None:
+    await _open(signed_in_user, path)
+
+    assert background(header(signed_in_user)) == _HEADER
+
+
+@pytest.mark.parametrize("path", _SIGNED_IN_PATHS, ids=["coach", "mastery"])
+async def test_signed_in_pages_use_the_page_color(signed_in_user: User, path: str) -> None:
+    await _open(signed_in_user, path)
+
+    assert page_background(signed_in_user) == _PAGE
+
+
+@pytest.mark.parametrize("path", _SIGNED_OUT_PATHS, ids=["sign-in", "register"])
+async def test_sign_in_and_register_use_the_page_color(ui_user: User, path: str) -> None:
+    await ui_user.open(path)
+
+    assert page_background(ui_user) == _PAGE
+
+
+# ---------------------------------------------------------------------------
+# Coach page
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("color", _COACH_COLORS.values(), ids=_COACH_COLORS.keys())
+async def test_the_coach_page_ships_the_bubble_and_quiz_colors(signed_in_user: User, color: str) -> None:
+    await signed_in_user.should_see(marker=PROMPT_INPUT_MARKER)
+
+    assert color in shipped_css(signed_in_user)
+
+
+async def test_the_coach_page_drops_the_old_green_bubble(signed_in_user: User) -> None:
+    await signed_in_user.should_see(marker=PROMPT_INPUT_MARKER)
+
+    assert _OLD_BUBBLE not in shipped_css(signed_in_user)
+
+
+# ---------------------------------------------------------------------------
+# Header buttons
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("path", "marker"), _HEADER_BUTTONS, ids=[f"{p}:{m}" for p, m in _HEADER_BUTTONS])
+async def test_header_buttons_are_flat_with_white_text(signed_in_user: User, path: str, marker: str) -> None:
+    await _open(signed_in_user, path)
+
+    button = the(signed_in_user, marker)
+    assert button.props.get("flat") is True, f"{marker!r} should be flat on the header"
+    assert button_text_color(button) == _WHITE, f"{marker!r} should have white text on the header"
+

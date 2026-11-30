@@ -27,6 +27,7 @@ from tests.support.coach import (
 )
 from tests.support.memory import FULL_MASTERY, HALF_MASTERY, seed_mastery
 from tests.support.planner import DEFAULT_THEME, ControlledPlannerModel, PlannerFakes, make_planner_fakes
+from tests.support.theme import resolve, text_color
 from tests.support.ui import (
     BACK_TO_COACH_MARKER,
     INTRO_OPEN_MARKER,
@@ -70,6 +71,14 @@ _JUST_BELOW_MASTERED = 0.7999
 _JUST_BELOW_MASTERED_PERCENT = "79%"
 # One theme per level, plus a fourth theme sharing the "On track" level.
 _ONE_THEME_PER_LEVEL: dict[Theme, float] = {_THEMES[0]: 0.2, _THEMES[1]: 0.6, _THEMES[2]: 0.9, _THEMES[3]: 0.7}
+
+_MASTERY_COLORS: tuple[tuple[float | None, str, str, str], ...] = (
+    (0.9, _MASTERED, "#0f7a6c", "#0b5148"),
+    (0.6, _ON_TRACK, "#2d4a8a", "#1b2f5c"),
+    (0.2, _NEEDS_WORK, "#c55a1a", "#8f3c0c"),
+    (None, _NOT_STARTED, "#9aa3b5", "#4a5368"),
+)
+_RING_TRACK = "#e3e8f0"
 
 _WRONG_INDEX = (SAMPLE_CORRECT_INDEX + 1) % OPTION_COUNT
 _QUIZ_ANSWER_COUNT_SQL = "SELECT COUNT(*) FROM quiz_answers"
@@ -136,6 +145,12 @@ def _ring_text(ring: ui.circular_progress) -> str:
 
 def _ring_color(user: User, theme: Theme) -> object:
     return _ring_in(_card_for(user, theme)).props.get("color")
+
+
+def _percent_text_color(ring: ui.circular_progress) -> str | None:
+    labels = [element for element in ring.descendants() if isinstance(element, ui.label)]
+    assert len(labels) == 1, f"expected one percent label in the ring, found {len(labels)}"
+    return text_color(labels[0])
 
 
 def _level_labels_in(row: str) -> list[str]:
@@ -352,6 +367,30 @@ async def test_the_ring_color_follows_the_level(
     needs_work, on_track, mastered, also_on_track = colors
     assert len({needs_work, on_track, mastered}) == 3, "each level should have its own ring color"
     assert also_on_track == on_track, "cards at the same level should share a ring color"
+
+
+@pytest.mark.parametrize(
+    ("mastery", "label", "ring_color", "percent_color"), _MASTERY_COLORS, ids=[row[1] for row in _MASTERY_COLORS]
+)
+async def test_each_level_shows_its_ring_and_percent_colors(
+    signed_in_user: User,
+    planner_fakes: PlannerFakes,
+    learner_id: UserId,
+    mastery: float | None,
+    label: str,
+    ring_color: str,
+    percent_color: str,
+) -> None:
+    if mastery is not None:
+        seed_mastery(planner_fakes.store, learner_id, {DEFAULT_THEME: mastery})
+
+    await _open_dashboard(signed_in_user)
+
+    assert _level_labels_in(_row_for(signed_in_user, DEFAULT_THEME)) == [label]
+    ring = _ring_in(_card_for(signed_in_user, DEFAULT_THEME))
+    assert resolve(ring.props.get("color")) == ring_color
+    assert _percent_text_color(ring) == percent_color
+    assert resolve(ring.props.get("track-color")) == _RING_TRACK
 
 
 # ---------------------------------------------------------------------------

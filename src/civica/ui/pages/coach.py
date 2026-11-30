@@ -25,6 +25,7 @@ from civica.ui.turn_view import (
     build_turn_view,
     group_by_page,
 )
+from civica.ui.theme import BUBBLE_TEXT, LEARNER_BUBBLE, LESSON_BUBBLE, QUIZ_OUTLINE
 from civica.ui.turns import ActiveTurn, TurnAlreadyRunning, TurnStatus, coach_config
 
 logger = logging.getLogger(__name__)
@@ -68,12 +69,19 @@ _VERB_SECONDS: Final = 3.0
 _LESSON_MARKDOWN_EXTRAS: Final = [*ui.markdown.default_extras, "cuddled-lists"]
 
 # Lesson lines stay readable and headings near body size; the sources sit as a quiet footer in the lesson bubble.
-_LESSON_CSS: Final = """
+_THEME_CSS: Final = f""":root {{
+  --civica-lesson-bubble: {LESSON_BUBBLE}; --civica-learner-bubble: {LEARNER_BUBBLE};
+  --civica-quiz-outline: {QUIZ_OUTLINE}; --civica-bubble-text: {BUBBLE_TEXT};
+}}"""
+_LESSON_CSS: Final = _THEME_CSS + """
 :root {
-  --civica-bubble: #81c784; --civica-panel-width: min(56rem, calc(100vw - 48px));
+  --civica-panel-width: min(56rem, calc(100vw - 48px));
   --civica-bubble-padding: 8px; --civica-hook-width: 40px;
 }
-.q-message-text--received { color: var(--civica-bubble); }
+.q-message-text--received { color: var(--civica-lesson-bubble); }
+.q-message-text--sent { color: var(--civica-learner-bubble); }
+/* Quasar paints the bubble with currentColor, so the text color goes on the content. */
+.q-message-text--received .q-message-text-content, .q-message-text--sent .q-message-text-content { color: var(--civica-bubble-text); }
 .q-message-sent { align-self: flex-end; }
 /* The lesson bubble and the welcome card share one outer width; the bubble's padding sits inside it. */
 .civica-panel { width: var(--civica-panel-width); }
@@ -84,9 +92,9 @@ _LESSON_CSS: Final = """
 .civica-quiz-thread { margin-top: -8px; gap: 0; flex-wrap: nowrap; }
 .civica-quiz-hook {
   flex-shrink: 0; width: 24px; height: 36px; margin-left: 16px;
-  border-left: 3px solid var(--civica-bubble); border-bottom: 3px solid var(--civica-bubble); border-radius: 0 0 0 10px;
+  border-left: 3px solid var(--civica-quiz-outline); border-bottom: 3px solid var(--civica-quiz-outline); border-radius: 0 0 0 10px;
 }
-.civica-quiz { width: var(--civica-panel-width); border: 3px solid var(--civica-bubble); }
+.civica-quiz { width: var(--civica-panel-width); border: 3px solid var(--civica-quiz-outline); }
 .civica-quiz-thread .civica-quiz { width: calc(var(--civica-panel-width) - var(--civica-hook-width)); }
 .civica-quiz-thread .civica-quiz { margin-top: 18px; }
 .nicegui-markdown.civica-lesson h1 { font-size: 1.25rem; line-height: 1.3; font-weight: 500; margin: 0 0 0.4rem; }
