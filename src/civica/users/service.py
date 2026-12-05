@@ -134,8 +134,11 @@ def verify(
 
 
 def _find_on_connection(username: str, conn: psycopg.Connection[psycopg.rows.TupleRow]) -> UserId | None:
-    row = conn.execute(_SELECT_USER_ID_SQL, (normalize_username(username),)).fetchone()
-    return UserId(row[0]) if row is not None else None
+    # scalar_row because pooled connections default to dict_row, which cannot be read by index.
+    with conn.cursor(row_factory=psycopg.rows.scalar_row) as cursor:
+        cursor.execute(_SELECT_USER_ID_SQL, (normalize_username(username),))
+        user_id: UUID | None = cursor.fetchone()
+    return UserId(user_id) if user_id is not None else None
 
 
 def find_user_id(
