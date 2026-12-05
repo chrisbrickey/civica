@@ -13,7 +13,7 @@ import pytest
 
 from civica.domain.user import UserId
 from civica.users.rules import InvalidSecret, InvalidUsername
-from civica.users.service import UsernameTaken, register, verify
+from civica.users.service import UsernameTaken, find_user_id, register, verify
 from tests.support.users import TEST_BCRYPT_ROUNDS
 
 # ---------------------------------------------------------------------------
@@ -94,6 +94,17 @@ def do_verify(
         return verify(username, secret, conn=db_schema)
 
     return _verify
+
+
+@pytest.fixture(params=[psycopg.rows.tuple_row, psycopg.rows.dict_row], ids=["tuple_row", "dict_row"])
+def lookup_conn(
+    request: pytest.FixtureRequest,
+    db_schema: psycopg.Connection[psycopg.rows.TupleRow],
+) -> psycopg.Connection[psycopg.rows.TupleRow]:
+    """The per-test connection with each row factory in use, including the shared pool's dict_row."""
+    # The pool hands out dict_row connections typed as TupleRow, so this mirrors production.
+    db_schema.row_factory = request.param  # type: ignore[assignment]
+    return db_schema
 
 
 # ---------------------------------------------------------------------------
@@ -266,3 +277,31 @@ class TestRegistrationRules:
             do_register(_USERNAME, _COMMON_SECRET)
 
         assert _count_users_with_username(db_schema, _USERNAME) == 0
+
+
+class TestFindUserId:
+    """Looks up a user id by username on any row factory the app uses."""
+
+    def test_registered_username_returns_its_user_id(
+        self,
+        do_register: Callable[[str, str], UserId],
+        lookup_conn: psycopg.Connection[psycopg.rows.TupleRow],
+    ) -> None:
+        user_id = do_register(_USERNAME, _SECRET)
+
+        assert find_user_id(_USERNAME, conn=lookup_conn) == user_id
+
+    def test_username_variant_returns_same_user_id(
+        self,
+        do_register: Callable[[str, str], UserId],
+        lookup_conn: psycopg.Connection[psycopg.rows.TupleRow],
+    ) -> None:
+        user_id = do_register(_USERNAME, _SECRET)
+
+        assert find_user_id(_USERNAME_CASE_VARIANT, conn=lookup_conn) == user_id
+
+    def test_unknown_username_returns_none(
+        self,
+        lookup_conn: psycopg.Connection[psycopg.rows.TupleRow],
+    ) -> None:
+        assert find_user_id(_UNKNOWN_USERNAME, conn=lookup_conn) is None
