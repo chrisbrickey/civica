@@ -7,7 +7,8 @@ the db_schema fixture does not isolate them. These tests therefore use unique
 per-test thread ids and delete every thread they create on teardown.
 """
 
-from collections.abc import Generator
+import uuid
+from collections.abc import Callable, Generator
 
 import pytest
 from langgraph.checkpoint.base import (
@@ -23,8 +24,7 @@ from civica.memory.checkpointer import get_saver
 # Constants
 # ---------------------------------------------------------------------------
 
-_THREAD_ID = "test-thread-checkpointer"
-_UNRELATED_THREAD_ID = "test-thread-unrelated"
+_THREAD_ID_PREFIX = "test-thread-checkpointer"
 _EMPTY_NAMESPACE = ""
 
 
@@ -38,14 +38,25 @@ def _config_for(thread_id: str) -> RunnableConfig:
 
 
 @pytest.fixture()
-def saver() -> Generator[PostgresSaver, None, None]:
-    """The singleton saver, cleaning up any threads created by the test."""
-    live_saver = get_saver()
+def saver() -> PostgresSaver:
+    return get_saver()
+
+
+@pytest.fixture()
+def new_thread_id(saver: PostgresSaver) -> Generator[Callable[[], str], None, None]:
+    """Makes a unique thread id per call, so parallel workers never share a thread."""
+    created: list[str] = []
+
+    def _make() -> str:
+        thread_id = f"{_THREAD_ID_PREFIX}-{uuid.uuid4().hex}"
+        created.append(thread_id)
+        return thread_id
+
     try:
-        yield live_saver
+        yield _make
     finally:
-        live_saver.delete_thread(_THREAD_ID)
-        live_saver.delete_thread(_UNRELATED_THREAD_ID)
+        for thread_id in created:
+            saver.delete_thread(thread_id)
 
 
 # ---------------------------------------------------------------------------
@@ -53,32 +64,38 @@ def saver() -> Generator[PostgresSaver, None, None]:
 # ---------------------------------------------------------------------------
 
 
-def test_saved_checkpoint_can_be_restored(saver: PostgresSaver) -> None:
+def test_saved_checkpoint_can_be_restored(
+    saver: PostgresSaver, new_thread_id: Callable[[], str]
+) -> None:
     """A checkpoint written for a thread is readable back for that thread."""
+    thread_id = new_thread_id()
     checkpoint = empty_checkpoint()
 
     saver.put(
-        _config_for(_THREAD_ID),
+        _config_for(thread_id),
         checkpoint,
         CheckpointMetadata(),
         {},
     )
 
-    restored = saver.get_tuple(_config_for(_THREAD_ID))
+    restored = saver.get_tuple(_config_for(thread_id))
 
     assert restored is not None
     assert restored.checkpoint["id"] == checkpoint["id"]
 
 
-def test_unrelated_thread_returns_none(saver: PostgresSaver) -> None:
+def test_unrelated_thread_returns_none(
+    saver: PostgresSaver, new_thread_id: Callable[[], str]
+) -> None:
     """A thread that was never written returns no checkpoint."""
+    unrelated_thread_id = new_thread_id()
     saver.put(
-        _config_for(_THREAD_ID),
+        _config_for(new_thread_id()),
         empty_checkpoint(),
         CheckpointMetadata(),
         {},
     )
 
-    restored = saver.get_tuple(_config_for(_UNRELATED_THREAD_ID))
+    restored = saver.get_tuple(_config_for(unrelated_thread_id))
 
     assert restored is None
