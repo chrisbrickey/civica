@@ -1819,72 +1819,117 @@ Totals per turn:
 
 ---
 
-## Step 18: Corpus coverage tracker
+## Step 18: Displayed sections tracker
 
-**Goal:** Provide a deterministic answer to "how much of this theme has the learner actually seen?", and use it so quizzes spread across the whole theme instead of repeating its top passages.
-Now that mastery counts are available (previous step), a scaffolding is available to ensure better coverage over the corpus. Previously, the coach had a tendency to return to the same few passages.
+**Goal:** Provide a deterministic answer to "which sections of this theme has the learner been shown?", and use it (in conjuction with per-section mastery) so quizzes and lessons work towards covering an entire theme instead of repeating its top passages.
+Now that mastery is measured per section (previous step), there is enough data to steer selection across the corpus. 
 
-**Part A: Quizzed coverage and coverage-aware quizzes.** Quizzes change for the learner; lessons and the planner prompt do not.
+**Terms used in this step:**
+- **Displayed:** a section is displayed for a learner once a lesson or a quiz question that cites it is shown to them, whether or not they answer. `Displayed` tracks what was shown. `Mastery` tracks what was answered and how well.
+- **Gap:** a section of the theme (from `theme_sections`) that has not yet been displayed to the learner.
+- **Section credit:** the per-section value (0 to 1) inside the mastery calculation.
 
-- **Test:** `tests/integration/reflection/test_coverage.py` (integration: seeds real `quiz_answers` and `generated_questions` rows)
-  - For a theme with N sections (from `theme_sections`), a learner who answered questions citing two of them reports exactly those two as quizzed and the rest as gaps. An answer counts whether it was right or wrong.
+### Part A: Displayed sections and section-aware quizzes. 
+**Goal:** Lessons and quiz questions start being recorded as `displayed`. 
+
+**Why a new table:** None of the existing tables can record what a learner was shown without bending its purpose: `generated_questions` rows are shared across learners. `quiz_answers` must hold only scored answers (displayed questions may not be answered). `planner_trace` logs tool calls, not what reached the screen. What we are trying to capture now is what is shown to the user and that is only known at the moment when a lesson or quiz is produced.
+
+**Tests**
+- **Test:** extend `tests/integration/db/test_migrate.py`: `displayed_sources` exists after migration, and re-running the migration stays idempotent.
+- **Test:** `tests/integration/reflection/test_displayed.py` (integration: seeds real `displayed_sources` rows)
+  - For a theme with N sections (from `theme_sections`), a learner shown a lesson citing one section and a question citing another reports exactly those two as displayed and the rest as gaps. A question counts once shown, whether it was answered or not.
   - A learner with no history for a theme reports 100% gap, not an error or an empty result.
-  - Coverage is per user: one learner's history never appears in another's gaps.
+  - Displayed sections are per user: one learner's history never appears in another's gaps.
+- **Test:** extend `tests/unit/graph/test_mastery.py`: per-section credit follows the Step 17 rules (split across cited sections, a wrong answer subtracts its share, bounded by 0 and 1), and theme mastery computed from it is unchanged.
+- **Test:** `tests/unit/reflection/test_section_picker.py` (pure: a hand-built displayed report, section credit, and an injected random source)
+  - Gap sections come first, chosen across the theme in random order.
+  - When there are fewer gaps than requested, the rest are displayed sections with the lowest section credit, so a section answered wrongly comes back before one answered correctly. Ties are broken by the random source.
+  - The picker never returns more sections than the theme has, and never the same section twice.
 - **Test:** extend `tests/integration/retrieval/test_content.py`: a sections read returns only chunks from the given `(page_slug, section_id)` pairs, grouped by section.
-- **Test:** extend `tests/unit/assessment/test_engine.py` and `tests/unit/graph/test_planner_graph.py` (fake retrieval and a fake content model)
-  - A quiz with no lesson in the same turn draws each question's passages from a different gap section, chosen across the theme rather than from the top of one search. The choice comes from an injected random source, so tests are deterministic.
+- **Test:** extend `tests/unit/assessment/test_engine.py` and `tests/unit/graph/test_planner_graph.py` (fake retrieval, a fake content model, and a fake displayed writer)
+  - A quiz with no lesson in the same turn draws each question's passages from a different section chosen by the picker. The picker's random source is injected, so tests are deterministic.
+  - When the picker returns no sections, the quiz falls back to today's search.
+  - A quiz drawn from picked sections makes no embedding call, since it reads chunks by section rather than searching.
   - A comprehension check in the same turn as a lesson draws from the sections the lesson cited (`Explanation.context_chunks`), so the check matches what was just taught.
-  - When the theme has fewer gap sections than questions, the rest come from already-quizzed sections; when it has none, the quiz falls back to today's search.
-  - A quiz drawn from gap sections makes no embedding call, since it reads chunks by section rather than searching.
-  - A quiz never includes a question shown in the previous exchange. If generation repeats one, it is regenerated or dropped, and the quiz may come back shorter. If the learner asks for a second lesson on the same theme, they should not recieve a knowledge check that they had just answered.
-- Create `src/civica/reflection/coverage.py`:
-  - `get_coverage_gaps(user_id, theme) -> CoverageReport`, deterministic, no LLM. The universe of sections is `theme_sections` (`retrieval/sections.py`, added in Step 17), which already leaves out the course-objective sections. **Quizzed** coverage joins `quiz_answers.question_id` to `generated_questions.sources`.
-  - `CoverageReport` is a frozen pydantic model: `theme`, `quizzed: list[SourceRef]`, `gaps: list[SourceRef]`, `covered_fraction: float`.
+  - **Guard:** a check after a lesson draws from the lesson's cited sections even when those sections are already displayed. The check never goes through the picker.
+  - A grounded lesson writes one displayed row per cited section; an insufficient-material lesson writes none. A quiz writes one row per section cited by each question shown; a question dropped before it is shown writes none.
+  - A quiz never includes a question shown in the previous exchange. If generation repeats one, it is regenerated or dropped, and the quiz may come back shorter. If the learner asks for a second lesson on the same theme, they should not receive a knowledge check that they had just answered.
+
+**Implementation**
+- Extend `src/civica/db/schema.sql` with an append-only `displayed_sources` table (idempotent): `id BIGSERIAL`, `user_id UUID REFERENCES users(user_id)`, `thread_id TEXT`, `turn_id UUID`, `kind TEXT` (`lesson` or `question`), `question_id TEXT` (null for a lesson), `page_slug TEXT`, `section_id TEXT`, `created_at TIMESTAMPTZ DEFAULT NOW()`, with a `(user_id, page_slug, section_id)` index. Written next to the trace writer, following the optional-connection convention.
+- Create `src/civica/reflection/displayed.py`:
+  - `get_display_gaps(user_id, theme) -> DisplayReport`, deterministic, no LLM. The universe of sections is `theme_sections` (`retrieval/sections.py`, added in Step 17), which already leaves out the course-objective sections. **Displayed** sections are the learner's distinct `(page_slug, section_id)` pairs in `displayed_sources`.
+  - `DisplayReport` is a frozen pydantic model: `theme`, `displayed: list[SourceRef]`, `gaps: list[SourceRef]`, `displayed_fraction: float`.
+- Expose per-section credit from `src/civica/graph/mastery.py` (for example `section_credit(answers, sections) -> dict[SourceRef, float]`) and have `mastery_from_answers` use it, so the picker and the mastery dashboard share one calculation.
+- Create `src/civica/reflection/section_picker.py`: `pick_sections(report, credit, n, rng) -> list[SourceRef]`. Pure: gaps first in random order, then displayed sections by lowest credit. It reads nothing itself; callers pass the report and credit.
 - Extend `src/civica/retrieval/content.py` with a read of a set of sections' chunks.
-- Extend the quiz path: the `generate_quiz` tool reads the learner's gaps (injected through `PlannerDeps`) and passes the chosen sections to `generate_quiz`. The tool takes no new arguments, so the planner prompt is unchanged.
+- Extend the quiz path: the `generate_quiz` tool reads the learner's display report and section credit (injected through `PlannerDeps`), picks sections, and passes them to `generate_quiz`. The tool takes no new arguments, so the planner prompt is unchanged.
+- Record displayed sections when a lesson or quiz is produced, on every path that produces one.
 - Block repeats from the previous exchange. `PreviousExchange` keeps only question stems today, so decide whether to compare stems or add the shown `question_id`s to it.
-- **Check In:** Stop and confirm with the user that the implementation is satisfactory. Prompt the user to ask for several quizzes on one theme in the UI and confirm the questions cover different sections, that a comprehension check after a lesson matches the lesson, and that two lessons on the same theme in a row get different checks.
 
-- **README:**
+**Check In** Stop and confirm with the user that the implementation is satisfactory. Prompt the user to ask for several quizzes on one theme in the UI and confirm the questions cover different sections, that a comprehension check after a lesson matches the lesson, that two lessons on the same theme in a row get different checks, and that a section answered wrongly comes back in a later quiz before one answered correctly.
+
+**README**
   - Add `src/civica/reflection/` to the project structure diagram (first use; the item scheduling step extends it).
-  - Add a line that quizzes draw from sections the learner has not been quizzed on yet, and a comprehension check draws from the lesson it follows.
+  - Add `displayed_sources` to the Postgres tables list.
+  - Add a line that quizzes draw first from sections the learner has not been shown, then from their weakest sections, and that a comprehension check draws from the lesson it follows.
 
-**Part B: Fixed path for the Teach me and Quiz me buttons.** Builds on Part A, so the fixed path reuses coverage-aware quizzes. Typed messages and the planner prompt do not change.
 
-**Why:** **Teach me** and **Quiz me** always lead to the same steps, yet they run through the autonomous planner, which spends a model call to choose each step. A **Teach me** turn makes 7 model calls and takes about 15 seconds: 5 planner calls (read the learner's state, get the suggested theme, teach, generate the check, reply) plus the lesson and the check. A fixed path needs only the 2 content calls. That makes the buttons faster and cheaper, and their behavior can be tested without a model. Typed messages stay with the planner, where a model's judgment is needed. This reverses Step 13's "shortcuts for a message, not modes" rule for the buttons.
+### Part B: Fixed path for the Teach me and Quiz me buttons.
+**Goal:** These buttons trigger fixed paths that reuse the section picker (part A) for both lessons and quizzes.
 
+**Why:** Teach me and Quiz me buttons are intended as a quick jump-start for the user when they don't have a preferred topic in mind for study or discussion. Even though the activity expected from these buttons is quite deterministic, they currently trigger the autonomous planner (relatively high cost and latency plus complex testing). Instead, we will direct these buttons to fixed paths to improve quality, efficiency, and testability. Details:
+- Current `Teach me` button turn consumes roughly 15 seconds for 7 model calls: 5 planner calls (read the learner's state, get the suggested theme, teach, generate the check, reply), a call for the lesson, and a call for the check.
+- Fixed path will use 2 model calls.
+- Stays the same: When the user prompts lessons or quizzes from the chat field, that will route to the autonomous planner because a model's judgment will be required for those cases.
+
+**Tests**
 - **Test:** extend `tests/unit/graph/test_graph.py` (fake content model, fake planner model that fails if called)
   - **Teach me** (`InputKind.TEACH_ME`) makes no planner model call and exactly 2 content model calls (with the critic off). It sets the lesson, the one-question check, the reply, and the halt reason, as a planner turn does.
-  - **Quiz me** (`InputKind.QUIZ_ME`) makes no planner model call and generates a 3-question quiz on the suggested theme, the same size the planner prompt uses. Its questions come from gap sections, as in Part A.
+  - The **Teach me** lesson's passages come from the first section the picker returns, not from a search, and its check follows the Part A guard (the lesson's cited sections).
+  - **Quiz me** (`InputKind.QUIZ_ME`) makes no planner model call and generates a 3-question quiz on the suggested theme, the same size the planner prompt uses. Its questions come from picked sections, as in Part A.
+  - Both turns record displayed sections, as planner turns do.
   - Both turns pass through `memory_writer` on the coach thread (`f"{user_id}:coach"`), so a typed follow-up such as "explain that more simply" sees the lesson as the previous exchange.
-  - A failed lesson or quiz ends the turn with a short reply, as the planner's tool failures do. A lesson with no grounding passages still records a retrieval gap.
+  - The **Teach me** lesson and check run at the same time: a fake content model that waits until both calls have arrived (with a timeout) completes, which it could not if the calls ran one after the other.
+  - The check's passages equal the lesson's `context_chunks`.
+  - A picked section with no chunks makes no content call, records a retrieval gap, and ends the turn with a short reply.
+  - A failed or ungrounded lesson drops the check, even one that succeeded, and ends the turn with a short reply, so a check never appears without its lesson.
+  - A failed check still shows the lesson, as the planner path does today.
+  - A failed quiz ends the turn with a short reply, as the planner's tool failures do.
   - "Teach me" typed as a message still goes to the planner.
 - **Test:** extend `tests/integration/ui/test_quiz.py`: each button starts a turn with its input kind. Request log lines are unchanged (`via=teach_me`, `via=quiz_me`).
+
+**Implementation**
 - Add `InputKind.TEACH_ME` and `InputKind.QUIZ_ME`. `route_input` sends them to fixed nodes, not the planner.
-- The **Teach me** node picks the theme with `suggest_review_theme`, writes a full lesson through `teach_theme`, and generates a one-question check from the lesson's sections (Part A). The **Quiz me** node picks the theme the same way and calls the coverage-aware quiz path.
+- **Teach me** runs the lesson and the check at the same time, as LangGraph parallel branches:
+  - `teach_me_pick` picks the theme with `suggest_review_theme`, one section with the section picker, and reads that section's chunks (capped at `RETRIEVAL_K`). With no chunks it records a retrieval gap and ends the turn.
+  - `teach_me_lesson` writes a full lesson from those chunks through `teach_theme`. `teach_me_check` generates a one-question check from the same chunks. Both start from `teach_me_pick`.
+  - `teach_me_join` combines them: it drops the check when the lesson failed or is ungrounded, and keeps the lesson when only the check failed.
+  - **Why parallel:** the check is built from the lesson's passages, never its text, and the lesson's `context_chunks` are exactly the chunks it was given. The passages are known before either call starts, so waiting for the lesson would only add the length of one content call.
+- The **Quiz me** node picks the theme the same way and calls the section-aware quiz path.
 - Record the fixed-path turn in `planner_trace` so the developer panel and the trace still explain it, for example one row per step and a new halt reason such as `fixed_path`.
-- **Decide before building:** whether the lesson and the check run at the same time. Part A draws the check from the lesson's cited sections, so the check waits for the lesson unless the passages are retrieved once and both calls start from them. Retrieving once saves about the length of one content call but splits `teach_theme` into retrieve and generate steps.
-- **Check In:** Stop and confirm with the user that the implementation is satisfactory. Prompt the user to press **Teach me** and **Quiz me** in the running app, compare the speed with Part A, and send "explain that more simply" after the lesson.
+
+**Check In** 
+Stop and confirm with the user that the implementation is satisfactory. Prompt the user to press **Teach me** and **Quiz me** in the running app, compare the speed with Part A, press **Teach me** twice and confirm the lessons cover different sections, and send "explain that more simply" after the lesson.
+
+**README**
+- Describe the buttons as a fixed path that skips the planner, in the coach section and the graph diagram (`route_input` gains the **Teach me** branches, with the lesson and check side by side, and the **Quiz me** node).
+- Add a line that **Teach me** lessons draw from the section picker.
+
+
+## Part C: Planner steering and displayed readout.
+**Goal:** The autonomous planner can steer typed-message lessons toward undisplayed material; Builds on Part A's `DisplayReport`.
+- Typed lessons keep searching on the planner's `focus`, so a learner who names a topic gets that topic. W
+- When the learner did not name a topic, the planner can use the tool below to choose a focus from the gaps.
+
+- **Test:** extend `tests/unit/graph/test_planner_graph.py`: the planner's `get_display_gaps` tool returns the learner's report for the requested theme, and a fake model that calls it sees the gap sections.
+- Bind `get_display_gaps` as a planner tool so the planner can deliberately steer lessons toward undisplayed material instead of re-teaching whatever retrieval happens to surface. Bump `PLANNER_PROMPTS.version`.
+- **UI (displayed readout):** create `tests/integration/ui/test_displayed.py` first: the readout renders one `displayed_fraction` per theme for the logged-in user.
+  - Add per-theme displayed share to the developer panel's **Learner state** line, e.g. "40% of this theme not yet displayed."
+- **Check In:** Stop and confirm with the user that the implementation is satisfactory. Prompt the user to confirm in the UI that the readout moves after a lesson on an undisplayed section, and after a quiz is shown but not answered.
 
 - **README:**
-  - Describe the buttons as a fixed path that skips the planner, in the coach section and the graph diagram (`route_input` gains the two fixed nodes).
-
-**Part C: Taught coverage and planner steering.** Builds on Part A's `CoverageReport`; lessons start counting toward coverage and the planner can steer toward unseen material.
-
-**Why a new table:** `planner_trace` rows hold only the tool arguments (`theme`, `focus`), never the sections a lesson used, so "taught" coverage cannot be derived from the trace. The passages are known when `teach` returns (`Explanation` carries them), so they are recorded then.
-
-- **Test:** extend `tests/integration/db/test_migrate.py`: `lesson_sources` exists after migration, and re-running the migration stays idempotent.
-- **Test:** extend `tests/unit/graph/test_planner_graph.py`: a grounded `teach` writes one `lesson_sources` row per cited section through the injected fake writer; an insufficient-material lesson writes none.
-- **Test:** extend `tests/integration/reflection/test_coverage.py` (also seeds `lesson_sources` rows): a learner taught one section and quizzed on another reports both as covered; taught and quizzed coverage stay per user.
-- Extend `src/civica/db/schema.sql` with an append-only `lesson_sources` table (idempotent): `id BIGSERIAL`, `user_id UUID REFERENCES users(user_id)`, `thread_id TEXT`, `turn_id UUID`, `page_slug TEXT`, `section_id TEXT`, `created_at TIMESTAMPTZ DEFAULT NOW()`. Written next to the trace writer, following the optional-connection convention.
-- Extend `CoverageReport` with `taught: list[SourceRef]`. A section is covered when it is taught or quizzed, and `gaps` and `covered_fraction` follow that. Quiz selection (Part A) keeps using sections not yet quizzed, so a taught section can still be quizzed.
-- Bind `get_coverage_gaps` as a planner tool so the planner can deliberately steer lessons toward unseen material instead of re-teaching whatever retrieval happens to surface. Bump `PLANNER_PROMPTS.version`.
-- **UI (coverage readout):** create `tests/integration/ui/test_coverage.py` first: the readout renders one `covered_fraction` per theme for the logged-in user.
-  - Add per-theme coverage to the developer panel's **Learner state** line, e.g. "40% of this theme not yet seen."
-- **Check In:** Stop and confirm with the user that the coverage definition is right. "Taught" counts a section as covered once a grounded lesson cites it, not when the learner shows they read it. Prompt the user to confirm in the UI that the readout moves after a lesson on an unseen passage.
-
-- **README:**
-  - Add `lesson_sources` to the Postgres tables list.
+  - Add `get_display_gaps` to the planner tools described in the coach section.
 
 - **Update this plan:**
   - Consider if anything in this plan (subsequent steps) should be updated based on the changes implemented.
@@ -1912,10 +1957,10 @@ Now that mastery counts are available (previous step), a scaffolding is availabl
 
 **Goal:** Give the planner a durable agenda it owns across sessions.
 
-**Rationale (shared with the corpus coverage tracker step):** 
+**Rationale (shared with the displayed sections tracker step):** 
 - The planner's autonomy lives entirely inside a single turn. 
 - Across sessions it re-derives everything from mastery numbers, so it can loop on the same familiar passages forever and has no agenda to explain. 
-- Mastery says *how well*; coverage says *how much*; the study plan says *what we are doing and why*. Together they are the difference between "the LLM picks the next tool" and "the agent runs a plan it owns," which is the stated purpose of this project.
+- Mastery says *how well*; displayed sections say *how much has been shown*; the study plan says *what we are doing and why*. Together they are the difference between "the LLM picks the next tool" and "the agent runs a plan it owns," which is the stated purpose of this project.
 
 - **Test:** extend `tests/unit/memory/test_records.py` and `tests/integration/memory/test_writer.py`
   - `StudyPlan` round-trips through `model_dump(mode="json")` / `model_validate`, with `theme` fields dumping as slugs (the Theme-as-slug rule).
@@ -2044,7 +2089,7 @@ Per-user scheduling produces the felt behavior we actually wanted (the bank stop
 
 **Reflection dashboard (chore, 0 points):**
 
-- Create `src/civica/scripts/reflection_report.py`: prints bank health (item counts by box, mastered fraction, generation-vs-reuse ratio), critic rejection rate grouped by `prompt_version`, recurring `retrieval_gaps`, and per-theme coverage. Add a mode that runs a scripted synthetic learner through the loops so the behavior can be exercised without months of real answers.
+- Create `src/civica/scripts/reflection_report.py`: prints bank health (item counts by box, mastered fraction, generation-vs-reuse ratio), critic rejection rate grouped by `prompt_version`, recurring `retrieval_gaps`, and per-theme displayed share. Add a mode that runs a scripted synthetic learner through the loops so the behavior can be exercised without months of real answers.
 - Rationale: the check-in above and the teaching strategy step's both say "until the signal is trusted," and without this script that judgment is unfalsifiable. Chore, so no points and no new tests of its own, but the suite must be green at the step boundary.
 
 - **README:**
@@ -2110,7 +2155,7 @@ Per-user scheduling produces the felt behavior we actually wanted (the bank stop
 15. **Step 15 - Developer mode:** needs Step 13; `--dev` adds a panel beside each coach bubble showing how it was made. Later steps add their developer details to this panel.
 16. **Step 16 - Token usage per turn:** needs Steps 12 (graph config) and 15 (developer panel); totals token usage per caller for each turn and shows it in the developer panel. Nothing later depends on it.
 17. **Step 17 - Answers + derived mastery:** needs Step 13 (replaces its practice check); scores answers, writes mistake episodes, derives `topic_mastery` deterministically, and shows it per theme in a learner-facing mastery dashboard.
-18. **Step 18 - Corpus coverage tracker:** needs Step 17 (`quiz_answers` from the graph, and `theme_sections` from its mastery change). Placed directly after mastery is implemented so that quizzes stop repeating a theme's top passages. Part A makes quizzes coverage-aware; Part B gives the **Teach me** and **Quiz me** buttons a fixed path that skips the planner; Part C adds `lesson_sources` so "taught" coverage has real section data, and the planner tool.
+18. **Step 18 - Displayed sections tracker:** needs Step 17 (`quiz_answers` from the graph, and `theme_sections` and section credit from its mastery change). Placed directly after mastery is implemented so that quizzes and lessons stop repeating a theme's top passages. Part A adds `displayed_sources` and a section picker (undisplayed sections first, then the weakest) for quizzes; Part B gives the **Teach me** and **Quiz me** buttons a fixed path that skips the planner and uses the picker; Part C adds the planner tool and the displayed readout.
 19. **Step 19 - Mistake-driven review retrieval:** needs Step 17 (mistake episodes with sources).
 20. **Step 20 - Persistent study plan:** needs Step 12. Additive planner tools; this is what makes the autonomy persist across sessions rather than within a turn.
 21. **Step 21 - Mock exam path:** needs Step 17; deterministic 40-question exam that bypasses the planner but not the logging.
@@ -2142,7 +2187,7 @@ Run these against a fresh clone with `data/` empty:
    - **Coach → "Quiz me on Principes et valeurs"**: answer 3 questions; verify `quiz_answers` rows appear and `topic_mastery` updates.
    - **Mock Exam**: verify 40 questions, 45-minute countdown, picked answers still selected after a refresh, and a per-theme pass/fail breakdown at completion. Verify 40 new `quiz_answers` rows landed.
    - **Autonomy**: verify the "why this next" line appears, that `planner_trace` has rows for the turn, and that a second coaching session references the study plan written in the first.
-   - **Coverage**: verify the per-theme coverage readout moves after a lesson on a previously unseen passage.
+   - **Displayed sections**: verify the per-theme displayed readout moves after a lesson on an undisplayed section and after a quiz is shown but not answered.
 10. `uv run python -m civica.scripts.reflection_report` - verify bank health, rejection rates by prompt version, and recurring retrieval gaps print without error.
 11. Answer the same question correctly `MASTERY_STREAK` times, then verify it stops appearing in that theme's quiz while an item you missed comes back.
 
