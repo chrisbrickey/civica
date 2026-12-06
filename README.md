@@ -33,6 +33,7 @@ To run on your local machine, see [Dev Guide](docs/DEVELOPMENT.md) for setup ins
 **2. Learn**
 
 - Ask for a lesson or a quiz in your own words. **Teach me** and **Quiz me** buttons are shortcuts for those requests.
+- Quizzes draw first from sections you have not been shown, then from your weakest sections. A comprehension check draws from the lesson it follows.
 - Submitting an answer to a quiz or comprehension check question updates your mastery by theme. A wrong answer displays the correct option and its explanation.
 
 **3. Monitor progress**
@@ -165,6 +166,7 @@ civica/
   │     ├── llm/                # chat-model factory shared by generation engines
   │     ├── memory/             # orchestration of short and long-term memory
   │     ├── progress/           # tracks learner history for scoring and review
+  │     ├── reflection/         # what learner has been shown to determine what to draw from next
   │     ├── retrieval/          # semantic search over the embedded corpus
   │     ├── scripts/            # offline operations intended for single use
   │     ├── ui/                 # web app and its view models

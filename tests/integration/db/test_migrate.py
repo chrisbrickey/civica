@@ -47,3 +47,26 @@ def test_apply_schema_creates_planner_telemetry_tables(
     row = db_schema.execute("SELECT to_regclass(%s)", (table,)).fetchone()
     assert row is not None
     assert row[0] is not None
+
+
+_DISPLAYED_TABLE = "displayed_sources"
+_DISPLAYED_INDEX_COLUMNS = "(user_id, page_slug, section_id)"
+
+
+def test_apply_schema_creates_displayed_sources_with_its_lookup_index(
+    db_schema: psycopg.Connection[psycopg.rows.TupleRow],
+) -> None:
+    """displayed_sources exists after migration, with a per-learner section index, and survives a re-run."""
+    apply_schema(conn=db_schema)
+
+    # Qualified by the test's own schema, so a table left in public cannot satisfy it.
+    table = db_schema.execute(
+        "SELECT to_regclass(current_schema() || '.' || %s)", (_DISPLAYED_TABLE,)
+    ).fetchone()
+    assert table is not None
+    assert table[0] is not None
+    indexes = db_schema.execute(
+        "SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND tablename = %s",
+        (_DISPLAYED_TABLE,),
+    ).fetchall()
+    assert any(_DISPLAYED_INDEX_COLUMNS in row[0] for row in indexes), indexes

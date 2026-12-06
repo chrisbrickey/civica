@@ -1,5 +1,6 @@
 """Semantic-search API for the official exam corpus."""
 
+from collections.abc import Sequence
 from typing import Protocol
 
 import psycopg
@@ -9,6 +10,7 @@ from pydantic import BaseModel, ConfigDict
 
 from civica.db.session import run_on_connection
 from civica.domain.chunk import Chunk
+from civica.domain.source_ref import SourceRef
 from civica.domain.themes import Theme
 from civica.embeddings.embedder import DEFAULT_EMBEDDER, EMBEDDING_DIMENSIONS, Embedder
 
@@ -116,6 +118,60 @@ def _search_on_connection(
         rows = cursor.fetchall()
 
     return [row.to_content_chunk() for row in rows]
+
+_READ_SECTIONS_SQL = """
+SELECT text, theme, page_slug, section_id, chunk_index, content_hash
+FROM content_chunks
+WHERE (page_slug, section_id) IN (SELECT * FROM unnest(%s::text[], %s::text[]))
+ORDER BY page_slug, section_id, chunk_index
+"""
+
+
+class SectionReader(Protocol):
+    """Reads the chunks of the given sections, in order, grouped by section."""
+
+    def __call__(self, sections: Sequence[SourceRef]) -> dict[SourceRef, list[Chunk]]: ...
+
+
+class _ChunkRow(BaseModel):  # type: ignore[explicit-any]
+    """One raw content_chunks row, without an embedding."""
+
+    model_config = ConfigDict(frozen=True)
+
+    text: str
+    theme: str
+    page_slug: str
+    section_id: str
+    chunk_index: int
+    content_hash: str
+
+
+def read_sections(
+    sections: Sequence[SourceRef], conn: psycopg.Connection[psycopg.rows.TupleRow] | None = None
+) -> dict[SourceRef, list[Chunk]]:
+    """The chunks of each given section, by chunk_index; a section with no chunks is absent. No embedding call."""
+    if not sections:
+        return {}
+
+    def read(connection: psycopg.Connection[psycopg.rows.TupleRow]) -> dict[SourceRef, list[Chunk]]:
+        with connection.cursor(row_factory=psycopg.rows.class_row(_ChunkRow)) as cursor:
+            cursor.execute(
+                _READ_SECTIONS_SQL, ([s.page_slug for s in sections], [s.section_id for s in sections])
+            )
+            rows = cursor.fetchall()
+        by_section: dict[SourceRef, list[Chunk]] = {}
+        for row in rows:
+            ref = SourceRef(page_slug=row.page_slug, section_id=row.section_id)
+            by_section.setdefault(ref, []).append(
+                Chunk(
+                    theme=Theme.from_slug(row.theme), page_slug=row.page_slug, section_id=row.section_id,
+                    chunk_index=row.chunk_index, content_hash=row.content_hash, text=row.text,
+                )
+            )
+        return by_section
+
+    return run_on_connection(read, conn)
+
 
 def search(
     query: str,

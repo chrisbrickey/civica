@@ -4,8 +4,11 @@ Tools read the user id from the injected runtime, so the model can never choose 
 The loop itself is extracted to civica.graph.nodes.
 """
 
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+import logging
+import random
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Any, cast
 
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -17,7 +20,7 @@ from langgraph.types import Command
 from pydantic import BaseModel
 
 from civica.assessment.critic import CritiqueFn, LlmCritic
-from civica.assessment.engine import generate_quiz
+from civica.assessment.engine import generate_quiz, generate_quiz_from_groups
 from civica.assessment.errors import InsufficientMaterialError, QuestionGenerationError
 from civica.assessment.scoring import AnswerLogger, Quiz
 from civica.assessment.store import (
@@ -26,11 +29,14 @@ from civica.assessment.store import (
     QuestionStore,
     RejectionStore,
 )
+from civica.domain.chunk import Chunk
+from civica.domain.question import Question
+from civica.domain.source_ref import SourceRef
 from civica.domain.themes import EXAM_QUESTION_COUNTS, Theme, ThemeSlug
 from civica.domain.user import UserId
 from civica.explanation.engine import MINIMUM_SIMILARITY, RETRIEVAL_K, Explanation, explain
 from civica.explanation.prompts import DEFAULT_WORD_LIMITS, WordLimits
-from civica.graph.mastery import ThemeAnswers
+from civica.graph.mastery import ThemeAnswers, section_credit
 from civica.graph.router import suggest_review_theme as review_heuristic
 from civica.graph.tool_names import PlannerTool
 from civica.graph.trace import (
@@ -45,8 +51,17 @@ from civica.memory.records import LearnerProfile, MistakeEpisode, SessionSummary
 from civica.memory.store import get_store
 from civica.memory.writer import get, list_records, put_planner
 from civica.progress.quiz_log import log_answer, theme_answers
-from civica.retrieval.content import ContentChunk, SearchFn, search
-from civica.retrieval.sections import ThemeSections, theme_sections
+from civica.reflection.displayed import (
+    DisplayedWriter,
+    DisplayGaps,
+    PostgresDisplayedWriter,
+    get_display_gaps,
+)
+from civica.reflection.section_picker import pick_sections
+from civica.retrieval.content import ContentChunk, SearchFn, SectionReader, read_sections, search
+from civica.retrieval.sections import OBJECTIVE_SECTION_IDS, ThemeSections, theme_sections
+
+logger = logging.getLogger(__name__)
 
 MAX_PLANNER_STEPS = 6
 
@@ -80,10 +95,13 @@ class PreviousExchange:
     reply: str
     lesson_excerpt: str | None
     quiz_stems: tuple[str, ...]
+    # Defaulted so a checkpoint saved before this field existed still loads.
+    quiz_sources: tuple[SourceRef, ...] = ()
 
     def __post_init__(self) -> None:
         # The checkpointer reads tuples back as lists, so restore the declared type.
         object.__setattr__(self, "quiz_stems", tuple(self.quiz_stems))
+        object.__setattr__(self, "quiz_sources", tuple(self.quiz_sources))
 
 
 @dataclass(frozen=True)
@@ -104,12 +122,16 @@ class PlannerDeps:
     answer_logger: AnswerLogger
     rejection_store: RejectionStore
     trace: TraceWriter
+    displayed_writer: DisplayedWriter
     content_model: BaseChatModel | None = None
     retriever: SearchFn | None = None
     critic: CritiqueFn | None = None
     word_limits: WordLimits = DEFAULT_WORD_LIMITS
     theme_answers: ThemeAnswers = theme_answers
     theme_sections: ThemeSections = theme_sections
+    display_gaps: DisplayGaps = get_display_gaps
+    section_reader: SectionReader = read_sections
+    rng: random.Random = field(default_factory=random.Random)
 
 
 @dataclass(frozen=True)
@@ -130,6 +152,7 @@ def default_planner_deps() -> PlannerDeps:
         critic=LlmCritic(),
         rejection_store=PostgresRejectionStore(),
         trace=PostgresTraceWriter(),
+        displayed_writer=PostgresDisplayedWriter(),
     )
 
 
@@ -202,19 +225,83 @@ def teach_theme(deps: PlannerDeps, theme: Theme, focus: str, brief: bool = False
     return lesson
 
 
-def _make_quiz(deps: PlannerDeps, user_id: UserId, theme: Theme, n: int) -> Quiz:
+def _lesson_groups(
+    lesson: Explanation | None, theme: Theme, avoid: Sequence[SourceRef], n: int
+) -> list[list[ContentChunk]]:
+    """Up to n groups, one per section the lesson cited; sections not in `avoid` come first."""
+    by_section: dict[SourceRef, list[ContentChunk]] = {}
+    for content in lesson.context_chunks if lesson is not None else ():
+        chunk = content.chunk
+        if chunk.theme == theme and chunk.section_id not in OBJECTIVE_SECTION_IDS:
+            ref = SourceRef(page_slug=chunk.page_slug, section_id=chunk.section_id)
+            by_section.setdefault(ref, []).append(content)
+    fresh = [ref for ref in by_section if ref not in avoid]
+    stale = [ref for ref in by_section if ref in avoid]
+    return [by_section[ref] for ref in (*fresh, *stale)[:n]]
+
+
+class QuizPath(StrEnum):
+    """Where a quiz's passages came from."""
+
+    LESSON = "lesson"
+    PICKED = "picked"
+    SEARCH = "search"
+
+
+@dataclass(frozen=True)
+class _SectionPlan:
+    """The passages a quiz will be written from; empty groups mean a search. Counts describe picked sections."""
+
+    path: QuizPath
+    groups: Sequence[Sequence[Chunk | ContentChunk]] = ()
+    picked_gaps: int = 0
+    picked_weakest: int = 0
+
+
+def _picked_plan(deps: PlannerDeps, user_id: UserId, theme: Theme, n: int) -> _SectionPlan:
+    """One group per section the picker chose, read by section; a search plan if nothing was picked or found."""
+    report = deps.display_gaps(user_id, theme)
+    credit = section_credit(deps.theme_answers(user_id, theme), deps.theme_sections(theme))
+    picked = pick_sections(report, credit, n, deps.rng)
+    read = deps.section_reader(picked)
+    found = [ref for ref in picked if read.get(ref)]
+    if not found:
+        return _SectionPlan(QuizPath.SEARCH)
+    gaps = sum(ref in report.gaps for ref in found)
+    return _SectionPlan(QuizPath.PICKED, [read[ref] for ref in found], gaps, len(found) - gaps)
+
+
+def _plan_sections(
+    deps: PlannerDeps, user_id: UserId, theme: Theme, n: int, lesson: Explanation | None, shown: Sequence[SourceRef]
+) -> _SectionPlan:
+    """A check from the lesson's sections, else picked sections, else a search."""
     if not 1 <= n <= MAX_QUIZ_QUESTIONS:
         raise ValueError(f"n must be between 1 and {MAX_QUIZ_QUESTIONS}")
+    lesson_groups = _lesson_groups(lesson, theme, shown, n)
+    if lesson_groups:
+        return _SectionPlan(QuizPath.LESSON, lesson_groups)
+    return _picked_plan(deps, user_id, theme, n)
+
+
+def _make_quiz(
+    deps: PlannerDeps, user_id: UserId, theme: Theme, n: int, plan: _SectionPlan, exclude: frozenset[str]
+) -> Quiz:
+    if plan.groups:
+        return generate_quiz_from_groups(
+            user_id, theme, plan.groups, chat_client=deps.content_model,
+            question_store=deps.question_store, answer_logger=deps.answer_logger,
+            critic=deps.critic, rejection_store=deps.rejection_store, exclude_stems=exclude,
+        )
     if deps.retriever is None:
         return generate_quiz(
             user_id, theme, n, chat_client=deps.content_model,
             question_store=deps.question_store, answer_logger=deps.answer_logger,
-            critic=deps.critic, rejection_store=deps.rejection_store,
+            critic=deps.critic, rejection_store=deps.rejection_store, exclude_stems=exclude,
         )
     return generate_quiz(
         user_id, theme, n, retriever=deps.retriever, chat_client=deps.content_model,
         question_store=deps.question_store, answer_logger=deps.answer_logger,
-        critic=deps.critic, rejection_store=deps.rejection_store,
+        critic=deps.critic, rejection_store=deps.rejection_store, exclude_stems=exclude,
     )
 
 
@@ -268,8 +355,16 @@ def build_planner_tools(deps: PlannerDeps) -> list[BaseTool]:
     ) -> Command[Any]:
         """Generate n multiple-choice questions for a theme slug."""
         update: dict[str, object] = {}
+        user_id, parsed = runtime.context.user_id, Theme.from_slug(theme)
+        # The graph state is a mapping; the lesson and previous exchange of this turn steer the quiz.
+        state = cast("Mapping[str, object]", runtime.state)
+        previous = cast("PreviousExchange | None", state.get("previous_exchange"))
+        lesson = cast("Explanation | None", state.get("lesson"))
+        plan = _plan_sections(deps, user_id, parsed, n, lesson, previous.quiz_sources if previous else ())
+        exclude = frozenset(previous.quiz_stems) if previous else frozenset()
+        shown: list[Question] = []
         try:
-            quiz = _make_quiz(deps, runtime.context.user_id, Theme.from_slug(theme), n)
+            quiz = _make_quiz(deps, user_id, parsed, n, plan, exclude)
         except InsufficientMaterialError as error:
             for query in error.queries:
                 deps.trace.record_gap(RetrievalGap(theme=error.theme, query=query))
@@ -278,8 +373,14 @@ def build_planner_tools(deps: PlannerDeps) -> list[BaseTool]:
             output = f"No quiz could be generated: {error}"
         else:
             output = _format_quiz(quiz)
-            update["quiz_questions"] = list(quiz.questions)
+            shown = list(quiz.questions)
+            update["quiz_questions"] = shown
             update["quiz_grounding"] = quiz.grounding
+        logger.info(
+            "quiz_sections user_id=%s turn_id=%s path=%s sections=%d picked_gaps=%d picked_weakest=%d questions=%d",
+            user_id, state.get("turn_id"), plan.path.value, len({s for q in shown for s in q.sources}),
+            plan.picked_gaps, plan.picked_weakest, len(shown),
+        )
         update["messages"] = [ToolMessage(content=output, tool_call_id=runtime.tool_call_id)]
         return Command(update=update)
 

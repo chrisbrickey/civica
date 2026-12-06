@@ -15,12 +15,9 @@ class ThemeAnswers(Protocol):
     def __call__(self, user_id: UserId, theme: Theme) -> Sequence[SourcedAnswer]: ...
 
 
-def mastery_from_answers(answers: Sequence[SourcedAnswer], sections: Mapping[SourceRef, int]) -> float | None:
-    """Size-weighted average of section credit, from answers in the order given; None with no answers or sections."""
-    total_size = sum(sections.values())
-    if not answers or total_size == 0:
-        return None
-    credit: dict[SourceRef, float] = {}
+def section_credit(answers: Sequence[SourcedAnswer], sections: Mapping[SourceRef, int]) -> dict[SourceRef, float]:
+    """Credit from 0 to 1 for every section, from answers in the order given; 0.0 where none was earned."""
+    credit = dict.fromkeys(sections, 0.0)
     for answer in answers:
         if not answer.sources:
             continue
@@ -28,6 +25,15 @@ def mastery_from_answers(answers: Sequence[SourcedAnswer], sections: Mapping[Sou
         share = 1 / len(answer.sources)
         change = share if answer.is_correct else -share
         for source in answer.sources:
-            if source in sections:
-                credit[source] = min(1.0, max(0.0, credit.get(source, 0.0) + change))
+            if source in credit:
+                credit[source] = min(1.0, max(0.0, credit[source] + change))
+    return credit
+
+
+def mastery_from_answers(answers: Sequence[SourcedAnswer], sections: Mapping[SourceRef, int]) -> float | None:
+    """Size-weighted average of section credit, from answers in the order given; None with no answers or sections."""
+    total_size = sum(sections.values())
+    if not answers or total_size == 0:
+        return None
+    credit = section_credit(answers, sections)
     return sum(sections[source] * earned for source, earned in credit.items()) / total_size

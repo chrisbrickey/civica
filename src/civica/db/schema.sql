@@ -85,3 +85,17 @@ CREATE TABLE IF NOT EXISTS retrieval_gaps (
   occurred_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS retrieval_gaps_theme_idx ON retrieval_gaps(theme);
+
+CREATE TABLE IF NOT EXISTS displayed_sources (
+  id BIGSERIAL PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES users(user_id),
+  thread_id TEXT NOT NULL,
+  turn_id UUID NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('lesson', 'question')),
+  question_id TEXT,
+  page_slug TEXT NOT NULL,
+  section_id TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS displayed_sources_user_section_idx
+  ON displayed_sources(user_id, page_slug, section_id);
