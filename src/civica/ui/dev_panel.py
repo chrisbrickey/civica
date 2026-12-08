@@ -11,6 +11,7 @@ from civica.domain.question import Question
 from civica.explanation.engine import MINIMUM_SIMILARITY as LESSON_MINIMUM_SIMILARITY
 from civica.explanation.engine import RETRIEVAL_K as LESSON_RETRIEVAL_K
 from civica.explanation.engine import Explanation
+from civica.graph.fixed_path import QUIZ_ME, TEACH_ME_CHECK, TEACH_ME_LESSON
 from civica.graph.nodes import FALLBACK_LESSON
 from civica.graph.planner import HaltReason, LearnerState, ToolCall
 from civica.graph.tool_names import PlannerTool
@@ -30,6 +31,7 @@ MAX_MISTAKES_SHOWN: Final = 5
 
 _FALLBACK_PRODUCER: Final = f"{FALLBACK_LESSON} node"
 _FINAL_MESSAGE: Final = "planner final message"
+_FIXED_REPLY: Final = "fixed path reply"
 _TOTAL: Final = "total"
 
 
@@ -145,14 +147,22 @@ def build_turn_panels(  # type: ignore[explicit-any]
     def panel(producer: str, grounding: tuple[str, ...]) -> DevPanel:
         return DevPanel((PanelLine(CODE_PATH, (producer,)), tools, PanelLine(GROUNDING, grounding), *shared))
 
+    fixed = halt_reason is HaltReason.FIXED_PATH
     lesson_panel = quiz_panel = reply_panel = None
     if lesson is not None:
-        producer = _FALLBACK_PRODUCER if is_fallback_reason(halt_reason) else _written_by(calls, PlannerTool.TEACH)
+        if fixed:
+            producer = TEACH_ME_LESSON
+        else:
+            producer = _FALLBACK_PRODUCER if is_fallback_reason(halt_reason) else _written_by(calls, PlannerTool.TEACH)
         lesson_panel = panel(producer, _lesson_grounding(lesson))
     if questions:
-        quiz_panel = panel(_written_by(calls, PlannerTool.GENERATE_QUIZ), _quiz_grounding(questions, values.get("quiz_grounding")))
+        if fixed:
+            producer = TEACH_ME_CHECK if lesson is not None else QUIZ_ME
+        else:
+            producer = _written_by(calls, PlannerTool.GENERATE_QUIZ)
+        quiz_panel = panel(producer, _quiz_grounding(questions, values.get("quiz_grounding")))
     if lesson is None and not questions:
-        reply_panel = panel(_FINAL_MESSAGE, (NONE_TEXT,))
+        reply_panel = panel(_FIXED_REPLY if fixed else _FINAL_MESSAGE, (NONE_TEXT,))
     return TurnPanels(lesson_panel, quiz_panel, reply_panel)
 
 

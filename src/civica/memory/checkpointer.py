@@ -31,6 +31,7 @@ _DictPool = psycopg_pool.ConnectionPool[psycopg.Connection[psycopg.rows.DictRow]
 _STATE_TYPES: Final = (
     ("civica.assessment.grounding", "QuestionSimilarity"),
     ("civica.assessment.grounding", "QuizGrounding"),
+    ("civica.domain.chunk", "Chunk"),
     ("civica.domain.question", "Question"),
     ("civica.domain.question", "QuestionKind"),
     ("civica.domain.source_ref", "SourceRef"),
@@ -41,6 +42,7 @@ _STATE_TYPES: Final = (
     ("civica.graph.planner", "PreviousExchange"),
     ("civica.graph.planner", "ToolCall"),
     ("civica.graph.trace", "HaltReason"),
+    ("civica.retrieval.content", "ContentChunk"),
     ("civica.llm.usage", "TokenCounts"),
     ("civica.llm.usage", "TurnUsage"),
 )

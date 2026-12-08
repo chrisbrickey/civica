@@ -1,10 +1,12 @@
 """Integration tests for the developer panel beside each coach response."""
 
 import pytest
+from nicegui import ui
 from nicegui.testing import User
 
 from civica.domain.user import UserId
 from civica.explanation.engine import RETRIEVAL_K
+from civica.graph.graph import QUIZ_ME, TEACH_ME_CHECK, TEACH_ME_LESSON
 from civica.graph.planner import PROFILE_KEY
 from civica.memory.records import LearnerProfile
 from civica.memory.writer import put
@@ -26,8 +28,10 @@ from tests.support.coach import (
     REPLY,
     UNFINISHED_TEXT,
     answer_question,
+    button_fakes,
+    click_marked,
     dev_panels,
-    finish_quiz_me,
+    finish_typed_quiz,
     held_turn_is_shown,
     marked,
     panel_beside,
@@ -57,7 +61,14 @@ from tests.support.planner import (
     ControlledPlannerModel,
     PlannerFakes,
 )
-from tests.support.ui import DEV_ROW_MARKER, LESSON_MARKER, QUIZ_MARKER, REPLY_MARKER
+from tests.support.ui import (
+    DEV_ROW_MARKER,
+    LESSON_MARKER,
+    QUIZ_MARKER,
+    QUIZ_ME_MARKER,
+    REPLY_MARKER,
+    TEACH_ME_MARKER,
+)
 from tests.support.usage import counts_of, sum_counts, token_line
 
 # ---------------------------------------------------------------------------
@@ -187,6 +198,59 @@ async def test_reply_only_turn_shows_one_panel_beside_the_reply(
     text = panel_text(reply_panel)
     assert DEV_PANEL_TITLE in text
     assert FINAL_MESSAGE_TEXT in text
+
+
+def _code_path(panel: ui.element) -> str:
+    """The value of the panel's Code path line: the line right after its label."""
+    lines = panel_text(panel).splitlines()
+    return lines[lines.index(CODE_PATH) + 1]
+
+
+async def _press(user: User, turn_runner: TurnRunner, learner_id: UserId, marker: str) -> None:
+    """Press a button, then wait for its turn to end and a developer panel to be drawn."""
+    click_marked(user, marker)
+    wait_for_turn_end(turn_runner, learner_id)
+    await see_dev_panel(user)
+
+
+class TestFixedPathCodePath:
+    """A button turn's panels name the fixed node that produced each response, not a planner tool."""
+
+    @pytest.fixture()
+    def planner_fakes(self) -> PlannerFakes:
+        return button_fakes()
+
+    async def test_teach_me_panels_name_the_lesson_and_check_nodes(
+        self, signed_in_user: User, turn_runner: TurnRunner, learner_id: UserId
+    ) -> None:
+        await _press(signed_in_user, turn_runner, learner_id, TEACH_ME_MARKER)
+        await see(signed_in_user, LESSON_TEXT, _QUIZ_QUESTION)
+
+        assert TEACH_ME_LESSON in _code_path(panel_beside(signed_in_user, LESSON_MARKER))
+        assert TEACH_ME_CHECK in _code_path(panel_beside(signed_in_user, QUIZ_MARKER))
+
+    async def test_quiz_me_panel_names_the_quiz_me_node(
+        self, signed_in_user: User, turn_runner: TurnRunner, learner_id: UserId
+    ) -> None:
+        await _press(signed_in_user, turn_runner, learner_id, QUIZ_ME_MARKER)
+        await see(signed_in_user, _QUIZ_QUESTION)
+
+        quiz_panel = panel_beside(signed_in_user, QUIZ_MARKER)
+        assert dev_panels(signed_in_user) == [quiz_panel]
+        assert QUIZ_ME in _code_path(quiz_panel)
+        assert "halt_reason=fixed_path" in panel_text(quiz_panel)
+
+
+async def test_a_button_turn_with_only_a_reply_does_not_claim_a_planner_final_message(
+    signed_in_user: User, planner_model: ControlledPlannerModel, turn_runner: TurnRunner, learner_id: UserId
+) -> None:
+    """The default fake report has no sections, so Teach me finds nothing to teach and ends with a reply."""
+    await _press(signed_in_user, turn_runner, learner_id, TEACH_ME_MARKER)
+
+    reply_panel = panel_beside(signed_in_user, REPLY_MARKER)
+    assert FINAL_MESSAGE_TEXT not in _code_path(reply_panel)
+    assert "halt_reason=fixed_path" in panel_text(reply_panel)
+    assert planner_model.invocation_count == 0
 
 
 # ---------------------------------------------------------------------------
@@ -414,7 +478,7 @@ class TestAfterAnAnswer:
     ) -> None:
         seed_mastery(planner_fakes.store, learner_id, {DEFAULT_THEME: HALF_MASTERY})
         script_quiz_only(planner_model)
-        await finish_quiz_me(signed_in_user, turn_runner, learner_id)
+        await finish_typed_quiz(signed_in_user, turn_runner, learner_id)
 
         await answer_question(signed_in_user, turn_runner, learner_id, 0, (SAMPLE_CORRECT_INDEX + 1) % OPTION_COUNT)
 

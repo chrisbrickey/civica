@@ -1921,17 +1921,24 @@ After the user shares the logs, the agent verifies with read-only queries on the
 
 ## Part C: Planner steering and displayed readout.
 **Goal:** The autonomous planner can steer typed-message lessons toward undisplayed material; Builds on Part A's `DisplayReport`.
-- Typed lessons keep searching on the planner's `focus`, so a learner who names a topic gets that topic. W
+- Typed lessons keep searching on the planner's `focus`, so a learner who names a topic gets that topic.
 - When the learner did not name a topic, the planner can use the tool below to choose a focus from the gaps.
 
-- **Test:** extend `tests/unit/graph/test_planner_graph.py`: the planner's `get_display_gaps` tool returns the learner's report for the requested theme, and a fake model that calls it sees the gap sections.
+- **Test:** extend `tests/unit/graph/test_planner_sections.py`: the planner's `get_display_gaps` tool returns the learner's report for the requested theme, and a fake model that calls it sees the gap sections.
 - Bind `get_display_gaps` as a planner tool so the planner can deliberately steer lessons toward undisplayed material instead of re-teaching whatever retrieval happens to surface. Bump `PLANNER_PROMPTS.version`.
+- **Related-topic requests:** a learner who asks for something "related", "similar", or "more like this" after a lesson should get an adjacent section, not the review theme. In the Step 18 Part B check-in, "teach me something related" after a lesson on legal support (`droits-fondamentaux__les-acteurs-institutionnels`) called `suggest_review_theme` and taught the Devise on another theme.
+  - **Prompt rule:** when the learner asks for related material, the planner stays on the previous lesson's theme and does not call `suggest_review_theme`. Test in `tests/unit/test_prompt_sets.py` that the planner prompt carries the rule.
+  - **Neighbor sections:** a `related_sections` planner tool finds the sections nearest the previous lesson. It averages the stored embeddings of that lesson's chunks and searches within its theme, leaving out sections already displayed to the learner and non-teaching sections. No embedding API call is needed. `PreviousExchange` gains `lesson_sources` (defaulted, as `quiz_sources`) so the tool knows which chunks the lesson used.
+  - **Test first:** in `tests/unit/graph/test_planner_sections.py`, a fake model that calls `related_sections` after a lesson sees the nearest undisplayed sections on that lesson's theme, never a displayed or non-teaching one, and no tool result when there was no previous lesson.
+  - **Check first:** how `teach` is pointed at a returned section: a `section` argument that reads that section's chunks (as **Teach me** does), or a `focus` built from the section title. Prefer reading the section, so the lesson is the section the tool chose.
 - **UI (displayed readout):** create `tests/integration/ui/test_displayed.py` first: the readout renders one `displayed_fraction` per theme for the logged-in user.
   - Add per-theme displayed share to the developer panel's **Learner state** line, e.g. "40% of this theme not yet displayed."
 - **Check In:** Stop and confirm with the user that the implementation is satisfactory. Prompt the user to confirm in the UI that the readout moves after a lesson on an undisplayed section, and after a quiz is shown but not answered. After the user shares the logs, the agent verifies with read-only queries on the dev database: the readout's share equals `get_display_gaps` for that learner and theme, the unanswered quiz has `displayed_sources` question rows but no `quiz_answers` rows, and any turn where the planner called `get_display_gaps` (per `planner_trace`) taught a section that was a gap before that turn.
+  - Also prompt the user to ask for "something related" after a lesson. The agent verifies in `planner_trace` that the turn called `related_sections` and not `suggest_review_theme`, and that the lesson's `displayed_sources` rows are on the previous lesson's theme and were not displayed before.
 
 - **README:**
   - Add `get_display_gaps` to the planner tools described in the coach section.
+  - Add `related_sections`, and a usage line that asking for something related continues near the last lesson.
 
 - **Update this plan:**
   - Consider if anything in this plan (subsequent steps) should be updated based on the changes implemented.
@@ -1939,6 +1946,9 @@ After the user shares the logs, the agent verifies with read-only queries on the
     - Part A: Quizzes from picked sections or a lesson's chunks use a new `generate_quiz_from_groups` and have no grounding record, so the dev panel shows only question and section counts for them.
     - Part A: Repeats are blocked by exact stem match. `PreviousExchange` gained `quiz_sources`, so a check after a second lesson on a theme prefers sections the previous quiz did not cite.
     - Part A: Exception to the guard: if `teach` and `generate_quiz` come in the same planner response, the check goes through the picker.
+    - Part B: Each **Teach me** branch catches and logs its own error. A failed lesson drops the check; a failed check keeps the lesson.
+    - Part B: Fixed-path `planner_trace` rows use the node name as `tool_name` (`teach_me_pick`, `teach_me_lesson`, `teach_me_check`, `quiz_me`), then a terminal row with `halt_reason=fixed_path`.
+    - Part B: Both buttons end in a `fixed_finish` node that records displayed sections and saves the previous exchange. A new `passages` state field required adding `Chunk` and `ContentChunk` to the checkpointer's allowed types.
 
 ---
 

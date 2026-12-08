@@ -28,6 +28,7 @@ class HaltReason(StrEnum):
     FINAL_MESSAGE = "final_message"
     MAX_STEPS = "max_steps"
     FORBIDDEN_WRITE = "forbidden_write"
+    FIXED_PATH = "fixed_path"
 
 
 @dataclass(frozen=True)

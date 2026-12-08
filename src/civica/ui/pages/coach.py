@@ -42,7 +42,7 @@ SPINNER_VERBS: Final = (
     "Preparing…",
 )
 
-PROMPT_HINT: Final = "Ask for a lesson or a quiz"
+PROMPT_HINT: Final = "Ask a question or request a topic"
 _MAX_PROMPT_LENGTH: Final = 1000
 _VIA_TYPED: Final = "typed"
 _VIA_TEACH_ME: Final = "teach_me"
@@ -323,8 +323,8 @@ class _CoachPage:
                 self._send = ui.button(icon="send").props(_SEND_PROPS).mark("prompt-submit")
         self._teach_me = _quick_action(quick_actions, "o_school", _TEACH_ME_TEXT, "teach-me")
         self._quiz_me = _quick_action(quick_actions, "o_quiz", _QUIZ_ME_TEXT, "quiz-me")
-        self._teach_me.on_click(lambda: self._submit(_TEACH_ME_TEXT, _VIA_TEACH_ME))
-        self._quiz_me.on_click(lambda: self._submit(_QUIZ_ME_TEXT, _VIA_QUIZ_ME))
+        self._teach_me.on_click(lambda: self._submit(_TEACH_ME_TEXT, _VIA_TEACH_ME, InputKind.TEACH_ME))
+        self._quiz_me.on_click(lambda: self._submit(_QUIZ_ME_TEXT, _VIA_QUIZ_ME, InputKind.QUIZ_ME))
         self._send.on_click(self._submit_typed)
         self._prompt.on("keydown.enter", self._submit_typed)
 
@@ -357,12 +357,12 @@ class _CoachPage:
     def _submit_typed(self) -> None:
         self._submit(self._prompt.value, _VIA_TYPED)
 
-    def _submit(self, message: str, via: str) -> None:
-        """Start a turn from typed or quick-action text."""
+    def _submit(self, message: str, via: str, kind: InputKind = InputKind.MESSAGE) -> None:
+        """Start a turn from typed text or a quick-action button."""
         text = message.strip()
         if not text or self._followed is not None:
             return
-        graph_input: GraphInput = {"kind": InputKind.MESSAGE, "learner_message": text}
+        graph_input: GraphInput = {"kind": kind, "learner_message": text}
         if self._start(graph_input, via) and via == _VIA_TYPED:
             self._prompt.set_value("")
 

@@ -13,6 +13,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import StreamMode
 
 from civica.domain.user import UserId
+from civica.graph.fixed_path import QUIZ_ME, TEACH_ME_PICK
 from civica.graph.graph import SCORE_ANSWER, GraphInput, GraphState
 from civica.graph.nodes import START_TURN, PlannerContext
 from civica.llm.usage import UsageTally
@@ -24,8 +25,8 @@ CoachGraph = CompiledStateGraph[GraphState, PlannerContext, GraphInput, GraphSta
 _UNKNOWN: Final = "unknown"
 _NO_HALT_REASON: Final = "none"
 _STREAM_MODES: Final[list[StreamMode]] = ["updates"]
-# The nodes that open a turn and set its id: start_turn for a message, score_answer for an answer.
-_TURN_OPENERS: Final = frozenset({START_TURN, SCORE_ANSWER})
+# The nodes that open a turn and set its id: one per input kind.
+_TURN_OPENERS: Final = frozenset({START_TURN, SCORE_ANSWER, TEACH_ME_PICK, QUIZ_ME})
 
 
 def coach_config(user_id: UserId) -> RunnableConfig:

@@ -19,7 +19,7 @@ from tests.support.coach import (
     answer_question,
     click_marked,
     element_texts,
-    finish_quiz_me,
+    finish_typed_quiz,
     marked,
     script_quiz_only,
     scoring_graph,
@@ -239,7 +239,7 @@ class TestAfterAnAnswer:
         assert _percent(HALF_MASTERY) in _row_for(signed_in_user, DEFAULT_THEME)
         await signed_in_user.open(HOME_PATH)
         script_quiz_only(planner_model)
-        await finish_quiz_me(signed_in_user, turn_runner, learner_id)
+        await finish_typed_quiz(signed_in_user, turn_runner, learner_id)
 
         await answer_question(signed_in_user, turn_runner, learner_id, 0, _WRONG_INDEX)
         await _open_dashboard(signed_in_user)
