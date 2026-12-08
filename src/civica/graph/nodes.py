@@ -27,6 +27,8 @@ from langgraph.types import Command
 
 from civica.assessment.grounding import QuizGrounding
 from civica.domain.question import Question
+from civica.domain.source_ref import SourceRef
+from civica.domain.user import UserId
 from civica.explanation.engine import Explanation
 from civica.graph.answers import AnswerResult
 from civica.graph.planner import (
@@ -45,6 +47,7 @@ from civica.graph.router import suggest_review_theme
 from civica.graph.trace import TraceStep
 from civica.llm.client import PLANNER_PROFILE
 from civica.memory.writer import MemoryNotAllowed
+from civica.reflection.displayed import DisplayedRow, DisplayKind
 
 __all__ = ["PlannerContext", "build_planner_graph"]
 
@@ -138,16 +141,47 @@ def start_turn(state: PlannerState) -> dict[str, object]:
     }
 
 
-def finish_turn(state: PlannerState) -> dict[str, object]:
-    """Save this turn as the previous exchange for the next one."""
+def _displayed_rows(
+    state: PlannerState, user_id: UserId, thread_id: str
+) -> list[DisplayedRow]:
+    """One row per distinct section a grounded lesson cited, and one per source of each shown question."""
+    turn_id = uuid.UUID(state["turn_id"])
+
+    def row(kind: DisplayKind, question_id: str | None, source: SourceRef) -> DisplayedRow:
+        return DisplayedRow(user_id, thread_id, turn_id, kind, question_id, source)
 
     lesson = state["lesson"]
-    excerpt = lesson.text[:LESSON_EXCERPT_LIMIT] if lesson is not None else None
-    # On a fallback the reply is the lesson itself, so keep only the excerpt.
-    reply = "" if lesson is not None and state["reply"] == lesson.text else state["reply"]
-    stems = tuple(q.text for q in state["quiz_questions"])
-    exchange = PreviousExchange(state["learner_message"], reply, excerpt, stems)
-    return {"previous_exchange": exchange}
+    cited = dict.fromkeys(
+        SourceRef(page_slug=c.chunk.page_slug, section_id=c.chunk.section_id)
+        for c in (lesson.context_chunks if lesson is not None else ())
+    )
+    return [
+        *(row(DisplayKind.LESSON, None, source) for source in cited),
+        *(row(DisplayKind.QUESTION, q.question_id, s) for q in state["quiz_questions"] for s in q.sources),
+    ]
+
+
+def _make_finish_turn(deps: PlannerDeps) -> Node:
+    def finish_turn(state: PlannerState, runtime: NodeRuntime) -> dict[str, object]:
+        """Record what was shown, and save this turn as the previous exchange for the next one."""
+
+        rows = _displayed_rows(state, runtime.context.user_id, _node_thread_id(runtime))
+        if rows:
+            deps.displayed_writer.record(rows)
+        lessons = sum(row.kind is DisplayKind.LESSON for row in rows)
+        logger.info(
+            "displayed_recorded user_id=%s turn_id=%s lessons=%d questions=%d",
+            runtime.context.user_id, state["turn_id"], lessons, len(rows) - lessons,
+        )
+        lesson = state["lesson"]
+        excerpt = lesson.text[:LESSON_EXCERPT_LIMIT] if lesson is not None else None
+        # On a fallback the reply is the lesson itself, so keep only the excerpt.
+        reply = "" if lesson is not None and state["reply"] == lesson.text else state["reply"]
+        stems = tuple(q.text for q in state["quiz_questions"])
+        sources = tuple(dict.fromkeys(s for q in state["quiz_questions"] for s in q.sources))
+        return {"previous_exchange": PreviousExchange(state["learner_message"], reply, excerpt, stems, sources)}
+
+    return finish_turn
 
 
 def _coach_text(exchange: PreviousExchange) -> str:
@@ -271,7 +305,7 @@ def build_planner_graph(deps: PlannerDeps) -> StateGraph[PlannerState, PlannerCo
     graph.add_node(PLANNER_MODEL, _make_planner_model(deps))
     graph.add_node(PLANNER_TOOLS, _make_tool_node(deps))
     graph.add_node(FALLBACK_LESSON, _make_fallback_lesson(deps))
-    graph.add_node(FINISH_TURN, finish_turn)
+    graph.add_node(FINISH_TURN, _make_finish_turn(deps))
 
     graph.add_edge(START, START_TURN)
     graph.add_edge(START_TURN, PLANNER_MODEL)

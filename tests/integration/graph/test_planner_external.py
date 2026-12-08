@@ -4,6 +4,7 @@ Requires ANTHROPIC_API_KEY and network access.
 """
 
 import json
+import random
 from dataclasses import replace
 from typing import Any
 
@@ -35,10 +36,14 @@ from tests.support.assessment import (
 from tests.support.planner import (
     GENERATE_QUIZ,
     RETRIEVE_CORPUS,
+    PICKER_SEED,
     TEACH,
+    FakeDisplayedWriter,
+    FakeSectionReader,
     FakeTraceWriter,
     LessonOrQuizModel,
     RealLessonFakeQuizModel,
+    empty_display_gaps,
 )
 from tests.support.users import USER_ID
 
@@ -123,6 +128,10 @@ def _deps(content_model: BaseChatModel, retriever: SearchFn | None = None) -> Pl
         trace=FakeTraceWriter(),
         content_model=content_model,
         retriever=retriever or FakeRetriever(),
+        display_gaps=empty_display_gaps,
+        section_reader=FakeSectionReader(FakeRetriever()),
+        displayed_writer=FakeDisplayedWriter(),
+        rng=random.Random(PICKER_SEED),
     )
 
 

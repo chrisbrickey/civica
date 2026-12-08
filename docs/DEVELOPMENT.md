@@ -186,3 +186,4 @@ Schema is located at `src/civica/db/schema.sql`.
 - `quiz_answers`: every scored answer
 - `planner_trace`: append-only log of each planner tool call and the halt reason per turn
 - `retrieval_gaps`: append-only log of theme and query for any empty retrievals
+- `displayed_sources`: append-only log of sections displayed to learner in lesson or quiz

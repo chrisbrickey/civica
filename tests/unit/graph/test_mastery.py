@@ -3,7 +3,7 @@
 import pytest
 
 from civica.domain.source_ref import SourceRef
-from civica.graph.mastery import mastery_from_answers
+from civica.graph.mastery import mastery_from_answers, section_credit
 from civica.progress.quiz_log import SourcedAnswer
 
 _A = SourceRef(page_slug="sample-page", section_id="section-a")
@@ -80,3 +80,56 @@ def test_no_answers_give_no_mastery() -> None:
 
 def test_a_theme_with_no_sections_gives_no_mastery() -> None:
     assert mastery_from_answers([_right(_A)], {}) is None
+
+
+# ---------------------------------------------------------------------------
+# section_credit: the per-section values the mastery calculation averages
+# ---------------------------------------------------------------------------
+
+_HALF = 0.5
+
+
+def test_every_section_has_an_entry_and_unearned_sections_are_zero() -> None:
+    assert section_credit([_right(_A)], _EQUAL_SECTIONS) == {_A: 1.0, _B: 0.0, _C: 0.0, _D: 0.0}
+
+
+def test_no_answers_leave_every_section_at_zero() -> None:
+    assert section_credit([], _EQUAL_SECTIONS) == {source: 0.0 for source in _EQUAL_SECTIONS}
+
+
+def test_section_credit_is_split_equally_across_the_cited_sections() -> None:
+    credit = section_credit([_right(_A, _B)], _EQUAL_SECTIONS)
+
+    assert credit[_A] == pytest.approx(_HALF)
+    assert credit[_B] == pytest.approx(_HALF)
+
+
+def test_a_wrong_answer_takes_away_its_section_share() -> None:
+    credit = section_credit([_right(_A), _wrong(_A, _B)], _EQUAL_SECTIONS)
+
+    assert credit[_A] == pytest.approx(_HALF)
+    assert credit[_B] == 0.0
+
+
+def test_section_credit_stays_between_zero_and_one() -> None:
+    credit = section_credit([_right(_A), _right(_A), _wrong(_B), _wrong(_B)], _EQUAL_SECTIONS)
+
+    assert credit[_A] == pytest.approx(1.0)
+    assert credit[_B] == 0.0
+
+
+def test_a_cited_section_outside_the_theme_gets_no_entry() -> None:
+    credit = section_credit([_right(_A, _OUTSIDE)], _EQUAL_SECTIONS)
+
+    assert set(credit) == set(_EQUAL_SECTIONS)
+    assert credit[_A] == pytest.approx(_HALF)
+
+
+def test_theme_mastery_is_the_size_weighted_average_of_section_credit() -> None:
+    sections = {_A: 100, _B: 300, _C: 600}
+    answers = [_right(_A), _right(_B, _C), _wrong(_C), _right(_C)]
+
+    credit = section_credit(answers, sections)
+
+    expected = sum(sections[source] * credit[source] for source in sections) / sum(sections.values())
+    assert mastery_from_answers(answers, sections) == pytest.approx(expected)

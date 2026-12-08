@@ -1,5 +1,6 @@
 """Scripted tool-calling chat model and message builders for planner tests."""
 
+import random
 import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
@@ -21,6 +22,7 @@ from pydantic import PrivateAttr
 
 from civica.assessment.critic import CritiqueFn
 from civica.assessment.prompts import QUIZ_PROMPTS
+from civica.domain.chunk import Chunk
 from civica.domain.source_ref import SourceRef
 from civica.domain.themes import DROITS_ET_DEVOIRS, Theme
 from civica.domain.user import UserId
@@ -28,6 +30,7 @@ from civica.graph.planner import PlannerDeps
 from civica.graph.trace import RetrievalGap, TraceStep
 from civica.memory.records import MistakeEpisode
 from civica.progress.quiz_log import SourcedAnswer
+from civica.reflection.displayed import DisplayedRow, DisplayGaps, DisplayReport
 
 from tests.support.assessment import (
     FakeAnswerLogger,
@@ -44,6 +47,8 @@ SAMPLE_QUESTION_ID = "sample-question-id-001"
 DEFAULT_THEME = DROITS_ET_DEVOIRS
 MISTAKE = MistakeEpisode(theme=DEFAULT_THEME, question_id=SAMPLE_QUESTION_ID)
 PLANNER_FAILURE_TEXT = "sample-planner-failure"
+# Seeds the section picker's random source, so picks are reproducible.
+PICKER_SEED = 42
 
 # Tool names as literals, so a rename in PlannerTool fails the tests instead of following silently.
 SUGGEST_THEME: Final = "suggest_review_theme"
@@ -215,6 +220,37 @@ class FakeTraceWriter:
         self.gaps.append(gap)
 
 
+@dataclass
+class FakeDisplayedWriter:
+    """Keeps every displayed row in the order it was recorded, instead of writing displayed_sources."""
+
+    rows: list[DisplayedRow] = field(default_factory=list)
+
+    def record(self, rows: Sequence[DisplayedRow]) -> None:
+        self.rows.extend(rows)
+
+
+def empty_display_gaps(user_id: UserId, theme: Theme) -> DisplayReport:
+    """A report for a theme with no sections, so the picker picks nothing and quizzes search."""
+    return DisplayReport(theme=theme, displayed=[], gaps=[], displayed_fraction=0.0)
+
+
+class FakeSectionReader:
+    """Fake SectionReader: each requested section's chunks from a fake corpus, ordered by chunk_index."""
+
+    def __init__(self, corpus: FakeRetriever, theme: Theme = DEFAULT_THEME) -> None:
+        self.corpus = corpus
+        self.theme = theme
+
+    def __call__(self, sections: Sequence[SourceRef]) -> dict[SourceRef, list[Chunk]]:
+        by_section: dict[SourceRef, list[Chunk]] = {}
+        for content in self.corpus.chunks(self.theme):
+            ref = SourceRef(page_slug=content.chunk.page_slug, section_id=content.chunk.section_id)
+            if ref in sections:
+                by_section.setdefault(ref, []).append(content.chunk)
+        return {ref: sorted(chunks, key=lambda c: c.chunk_index) for ref, chunks in by_section.items()}
+
+
 @dataclass(frozen=True)
 class PlannerFakes:
     """Every planner seam except the planner model; swap one with dataclasses.replace."""
@@ -226,19 +262,54 @@ class PlannerFakes:
     answer_logger: FakeAnswerLogger
     rejection_store: FakeRejectionStore
     trace: FakeTraceWriter
+    # The theme's sections as theme_sections and the section reader see them.
+    corpus: FakeRetriever
+    displayed_writer: FakeDisplayedWriter
+    display_gaps: DisplayGaps
+    section_reader: FakeSectionReader
+    rng: random.Random
 
 
 def make_planner_fakes(store: InMemoryStore, content_model: FakeChatModel | None = None) -> PlannerFakes:
-    """Every planner seam faked over `store`."""
+    """Every planner seam faked over `store`; the corpus is the retriever's sections."""
+    retriever = FakeRetriever()
     return PlannerFakes(
         store=store,
-        retriever=FakeRetriever(),
+        retriever=retriever,
         content_model=content_model or FakeChatModel(),
         question_store=FakeQuestionStore(),
         answer_logger=FakeAnswerLogger(),
         rejection_store=FakeRejectionStore(),
         trace=FakeTraceWriter(),
+        corpus=retriever,
+        displayed_writer=FakeDisplayedWriter(),
+        display_gaps=empty_display_gaps,
+        section_reader=FakeSectionReader(retriever),
+        rng=random.Random(PICKER_SEED),
     )
+
+
+def tracked_display_gaps(fakes: PlannerFakes) -> DisplayGaps:
+    """Gaps over the fake corpus, minus the sections in rows the fake displayed writer has kept."""
+
+    def display_gaps(user_id: UserId, theme: Theme) -> DisplayReport:
+        universe = fakes.corpus.content_source_refs(theme)
+        shown = {row.source for row in fakes.displayed_writer.rows if row.user_id == user_id}
+        displayed = [ref for ref in universe if ref in shown]
+        return DisplayReport(
+            theme=theme,
+            displayed=displayed,
+            gaps=[ref for ref in universe if ref not in shown],
+            displayed_fraction=len(displayed) / len(universe) if universe else 0.0,
+        )
+
+    return display_gaps
+
+
+def with_section_picking(fakes: PlannerFakes, corpus: FakeRetriever) -> PlannerFakes:
+    """Fakes whose quizzes pick sections of `corpus`, tracking what the displayed writer records."""
+    picking = replace(fakes, corpus=corpus, section_reader=FakeSectionReader(corpus))
+    return replace(picking, display_gaps=tracked_display_gaps(picking))
 
 
 def planner_deps(
@@ -255,6 +326,12 @@ def planner_deps(
         critic=critic,
         rejection_store=fakes.rejection_store,
         trace=fakes.trace,
+        theme_answers=_fake_theme_answers(fakes),
+        theme_sections=_fake_theme_sections(fakes),
+        display_gaps=fakes.display_gaps,
+        section_reader=fakes.section_reader,
+        displayed_writer=fakes.displayed_writer,
+        rng=fakes.rng,
     )
 
 
@@ -274,13 +351,9 @@ def _fake_theme_answers(fakes: PlannerFakes) -> Callable[[UserId, Theme], list[S
 
 def _fake_theme_sections(fakes: PlannerFakes) -> Callable[[Theme], dict[SourceRef, int]]:
     """Every fake corpus section on the theme, each the same size."""
-    return lambda theme: {ref: 1 for ref in fakes.retriever.content_source_refs(theme)}
+    return lambda theme: {ref: 1 for ref in fakes.corpus.content_source_refs(theme)}
 
 
 def scoring_deps(fakes: PlannerFakes, planner_model: FakePlannerModel) -> PlannerDeps:
-    """planner_deps whose mastery reads come from the fakes instead of Postgres."""
-    return replace(
-        planner_deps(fakes, planner_model),
-        theme_answers=_fake_theme_answers(fakes),
-        theme_sections=_fake_theme_sections(fakes),
-    )
+    """planner_deps for answer turns; mastery reads already come from the fakes."""
+    return planner_deps(fakes, planner_model)

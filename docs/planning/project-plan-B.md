@@ -1911,6 +1911,7 @@ Now that mastery is measured per section (previous step), there is enough data t
 
 **Check In** 
 Stop and confirm with the user that the implementation is satisfactory. Prompt the user to press **Teach me** and **Quiz me** in the running app, compare the speed with Part A, press **Teach me** twice and confirm the lessons cover different sections, and send "explain that more simply" after the lesson.
+After the user shares the logs, the agent verifies with read-only queries on the dev database, matched to the logged `turn_id`s: each button turn has `planner_trace` rows ending in the fixed-path halt reason and no planner tool calls, the two **Teach me** turns have `displayed_sources` lesson rows on different sections, each check's question row cites a section of its lesson, and the `quiz_sections` log line for each quiz shows `path=picked`.
 
 **README**
 - Describe the buttons as a fixed path that skips the planner, in the coach section and the graph diagram (`route_input` gains the **Teach me** branches, with the lesson and check side by side, and the **Quiz me** node).
@@ -1926,7 +1927,7 @@ Stop and confirm with the user that the implementation is satisfactory. Prompt t
 - Bind `get_display_gaps` as a planner tool so the planner can deliberately steer lessons toward undisplayed material instead of re-teaching whatever retrieval happens to surface. Bump `PLANNER_PROMPTS.version`.
 - **UI (displayed readout):** create `tests/integration/ui/test_displayed.py` first: the readout renders one `displayed_fraction` per theme for the logged-in user.
   - Add per-theme displayed share to the developer panel's **Learner state** line, e.g. "40% of this theme not yet displayed."
-- **Check In:** Stop and confirm with the user that the implementation is satisfactory. Prompt the user to confirm in the UI that the readout moves after a lesson on an undisplayed section, and after a quiz is shown but not answered.
+- **Check In:** Stop and confirm with the user that the implementation is satisfactory. Prompt the user to confirm in the UI that the readout moves after a lesson on an undisplayed section, and after a quiz is shown but not answered. After the user shares the logs, the agent verifies with read-only queries on the dev database: the readout's share equals `get_display_gaps` for that learner and theme, the unanswered quiz has `displayed_sources` question rows but no `quiz_answers` rows, and any turn where the planner called `get_display_gaps` (per `planner_trace`) taught a section that was a gap before that turn.
 
 - **README:**
   - Add `get_display_gaps` to the planner tools described in the coach section.
@@ -1934,6 +1935,9 @@ Stop and confirm with the user that the implementation is satisfactory. Prompt t
 - **Update this plan:**
   - Consider if anything in this plan (subsequent steps) should be updated based on the changes implemented.
   - When this step is completed, prefix the header with `✅` and add below notes on any deviations from the plan.
+    - Part A: Quizzes from picked sections or a lesson's chunks use a new `generate_quiz_from_groups` and have no grounding record, so the dev panel shows only question and section counts for them.
+    - Part A: Repeats are blocked by exact stem match. `PreviousExchange` gained `quiz_sources`, so a check after a second lesson on a theme prefers sections the previous quiz did not cite.
+    - Part A: Exception to the guard: if `teach` and `generate_quiz` come in the same planner response, the check goes through the picker.
 
 ---
 
@@ -1945,7 +1949,7 @@ Stop and confirm with the user that the implementation is satisfactory. Prompt t
   - For a theme with an active `mistake_episode` that records `page_slug`/`section_id`, `retrieve_corpus` and `teach` query with that source context in the corpus prefix style.
   - With no active episode, or an episode without sources, the query falls back to the theme.
 - Update the planner's tool bindings: when the planner (via `suggest_review_theme` / `read_learner_state`) targets a theme with an active `mistake_episode`, reconstruct the retrieval query from the episode's sources (theme at minimum; `page_slug`/`section_id` when recorded). `ContentChunk.chunk_index`/`content_hash` (content retriever) give those citations stable identity across sessions. The source context flows from the assessment engine (`Question.sources`) into the memory layer's `MistakeEpisode.sources`, written by the answers + derived mastery step.
-- **Check In:** Stop and confirm with user that the implementation is satisfactory.
+- **Check In:** Stop and confirm with user that the implementation is satisfactory. Prompt the user to answer a question wrongly in the UI, then ask to review that theme. After the user shares the logs, the agent verifies with read-only queries on the dev database: the `mistake_episode` in the LangGraph store records the question's sources, and the review turn's `teach` or `retrieve_corpus` arguments in `planner_trace` carry that source context, with its lesson's `displayed_sources` rows including the missed section.
 
 - **Update this plan:**
   - Consider if anything in this plan (subsequent steps) should be updated based on the changes implemented.
@@ -1971,7 +1975,7 @@ Stop and confirm with the user that the implementation is satisfactory. Prompt t
 - **UI ("why this next"):** extend `tests/unit/ui/test_turn_view.py` first: the line comes from `StudyPlan.rationale` when a plan exists, and falls back to the turn's last tool call (highest `step_index`) when none does.
   - Show the line above each coach turn in `src/civica/ui/pages/coach.py` (e.g. "Reviewing *Laïcité*: you missed a question here last session"). Read it from state; no branching logic in the UI.
   - Add the current study plan (focus themes, next action) to the developer panel's **Learner state** line.
-- **Check In:** Stop and confirm with the user that the study-plan record shape is right. Prompt the user to run two coaching sessions in the UI and confirm the second one follows the plan written in the first.
+- **Check In:** Stop and confirm with the user that the study-plan record shape is right. Prompt the user to run two coaching sessions in the UI and confirm the second one follows the plan written in the first. After the user shares the logs, the agent verifies with read-only queries on the dev database: the `study_plan` record in the LangGraph store after the first session, the `planner_trace` rows showing the second session read the plan first, and that the second session's theme (from its tool arguments and `displayed_sources` rows) is one of the plan's focus themes.
 
 - **README:**
   - Note the new `study_plan` memory namespace alongside the original four.
@@ -2005,7 +2009,7 @@ Stop and confirm with the user that the implementation is satisfactory. Prompt t
 - **UI:** create `tests/integration/ui/test_mock_exam.py` first: selecting **Mock Exam** and starting renders the questions (graph compiled with fakes, as in the Coach UI for lessons step); switching back to **Coach** shows the coach conversation unchanged; submitting renders pass/fail and the per-theme breakdown; reloading after submitting shows the same result; a generation failure renders the "try again" message.
   - Create `src/civica/ui/modes.py` with `AppMode(StrEnum)` (`COACH`, `MOCK_EXAM`) and add a Coach / Mock Exam `ui.toggle` to `src/civica/ui/pages/coach.py`. The mock exam uses its own thread (`f"{user_id}:mock_exam"`), so it never disturbs the coach conversation. Create `src/civica/ui/pages/mock_exam.py` for Mock Exam mode: start button, 40 questions each as a `ui.radio`, submit, pass/fail plus per-theme scores. No countdown timer yet (Finish the UI step). This mode calls the deterministic mock-exam path, not the planner.
   - **Logging:** log exam start, generation failure, and submit (`user_id=`, `status=`, and on submit the score and pass/fail, never the answers). Test it in `test_mock_exam.py`, reading only the `civica.ui.pages.mock_exam` logger.
-- **Check In:** Stop and confirm with user that the implementation is satisfactory. Prompt the user to run one mock exam in the UI (note the generation time and cost of 40 questions).
+- **Check In:** Stop and confirm with user that the implementation is satisfactory. First prompt the user to run `uv run python -m civica.scripts.migrate`, since the test suite migrates only the test database and the app needs the new `origin` column. Then prompt the user to run one mock exam in the UI (note the generation time and cost of 40 questions). After the user shares the logs, the agent verifies with read-only queries on the dev database: 40 new `generated_questions` rows with `origin = 'mock_exam'` and none sharing a `question_id` with a quiz row, 40 `quiz_answers` rows for the learner after submit, and a `topic_mastery` change for each theme the exam covered.
 
 - **README:**
   - Add the `mock_start` and `mock_submit` rows to the routing diagram. Add a line that the mock exam skips the planner: one call creates 40 questions, a second scores the answers.
@@ -2040,7 +2044,7 @@ Stop and confirm with the user that the implementation is satisfactory. Prompt t
   - **No coaching during an exam, in `coach.py`:** disable the **Coach** toggle while the exam thread has questions and no result. The real exam is closed-book, so open coaching would make the mock score meaningless.
   - Layout polish for the learner, in `coach.py`: the Coach / Mock Exam picker, following `coach-ui.md`.
 
-- **Check In:** Stop and confirm with the user that the implementation is satisfactory. Manually exercise the full loop (register → onboarding → quiz a theme → mock exam) end-to-end before declaring MVP done.
+- **Check In:** Stop and confirm with the user that the implementation is satisfactory. Manually exercise the full loop (register → onboarding → quiz a theme → mock exam) end-to-end before declaring MVP done. After the user shares the logs, the agent verifies with read-only queries on the dev database that the new user has a `LearnerProfile` with the entered goal (none if onboarding was skipped), `displayed_sources` and `quiz_answers` rows for the quiz, and 40 `quiz_answers` rows for the mock exam, including any scored by auto-submit.
 
 - **README:** 
   - Add a screenshot placeholder to **Usage → Web app**, and extend its text to cover onboarding, and **Mock Exam** (fixed 40-question format with a 45-minute timer).
@@ -2085,6 +2089,7 @@ Per-user scheduling produces the felt behavior we actually wanted (the bank stop
 
 - **Check In and Flag Flip:** 
   - Confirm with the user that `MASTERY_STREAK` and the due-ordering feel right on a small real sample before enabling bank-preferring selection in `generate_quiz`.  - This is an important gate. Do not flip the flag or start the strategy policy (next step) until the scheduling signal is trusted.
+  - After the user answers a small real sample and shares the logs, the agent verifies with read-only queries on the dev database: for each question in the sample, its `quiz_answers` streak matches its box, and the `due_questions` order (missed, then never seen, then longest rested) matches what those rows imply.
   - **Flip the flag (do this only after the check-in above passes):** `generate_quiz` reads a single feature flag, `PREFER_SCHEDULED_QUESTIONS` (default `False`), that gates whether it draws due persisted items before generating new ones. Until now it has been `False`, so scheduling is computed but never consumed. Set `PREFER_SCHEDULED_QUESTIONS = True` to turn the loop on. Do not flip the flag if the check-in reveals the signal is not yet trustworthy.
 
 **Reflection dashboard (chore, 0 points):**

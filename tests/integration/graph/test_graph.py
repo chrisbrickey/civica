@@ -154,6 +154,7 @@ def user_id(public_schema: None) -> Generator[UserId, None, None]:
                 store.delete(namespace, item.key)
         _execute("DELETE FROM planner_trace WHERE user_id = %s", new_user)
         _execute("DELETE FROM quiz_answers WHERE user_id = %s", new_user)
+        _execute("DELETE FROM displayed_sources WHERE user_id = %s", new_user)
         _execute("DELETE FROM users WHERE user_id = %s", new_user)
         _execute("DELETE FROM retrieval_gaps WHERE id > %s", last_gap["id"])
 

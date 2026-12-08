@@ -15,6 +15,8 @@ import psycopg
 import psycopg.rows
 import pytest
 
+from civica.domain.chunk import Chunk
+from civica.domain.source_ref import SourceRef
 from civica.domain.themes import DROITS_ET_DEVOIRS, HISTOIRE_GEOGRAPHIE_ET_CULTURE, Theme
 from civica.embeddings.embedder import EMBEDDING_DIMENSIONS, Embedder
 from civica.ingestion.repository import EmbeddedChunk, upsert_chunks
@@ -413,3 +415,75 @@ class TestMinSimilarityFloor:
         results = run_search(min_similarity=_FLOOR_ABOVE_PARTIAL_MATCH)
 
         assert results == []
+
+
+# ---------------------------------------------------------------------------
+# read_sections: chunks read by section, with no query and no embedding
+# ---------------------------------------------------------------------------
+
+_PAGE_1 = "sample-page-001"
+_PAGE_2 = "sample-page-002"
+_SECTION_1 = "section-001"
+_SECTION_2 = "section-002"
+_READ_A = SourceRef(page_slug=_PAGE_1, section_id=_SECTION_1)
+_READ_B = SourceRef(page_slug=_PAGE_1, section_id=_SECTION_2)
+# Same section id as _READ_A on another page: a different section.
+_SAME_ID_OTHER_PAGE = SourceRef(page_slug=_PAGE_2, section_id=_SECTION_1)
+_UNSEEDED = SourceRef(page_slug=_PAGE_2, section_id=_SECTION_2)
+# Seeded out of order, so ordering by chunk_index is observable.
+_READ_A_CHUNK_INDEXES = (2, 0, 1)
+
+
+class TestReadSections:
+    """read_sections returns only the given (page_slug, section_id) pairs' chunks, grouped by section."""
+
+    @pytest.fixture()
+    def seeded_sections(
+        self,
+        make_chunk_row: Callable[..., EmbeddedChunk],
+        seed: Callable[[list[EmbeddedChunk]], None],
+    ) -> None:
+        def row(source: SourceRef, chunk_index: int, theme: Theme = _THEME_A) -> EmbeddedChunk:
+            label = f"{source.page_slug}-{source.section_id}-{chunk_index}"
+            return make_chunk_row(
+                theme=theme, embedding=_matching_embedding(), content_hash=f"hash-{label}",
+                text=f"sample-text-{label}", page_slug=source.page_slug,
+                section_id=source.section_id, chunk_index=chunk_index,
+            )
+
+        seed([
+            *(row(_READ_A, index) for index in _READ_A_CHUNK_INDEXES),
+            row(_READ_B, 0, _THEME_B),
+            row(_SAME_ID_OTHER_PAGE, 0),
+        ])
+
+    @pytest.mark.usefixtures("seeded_sections")
+    def test_returns_only_the_requested_sections_chunks_grouped_by_section(
+        self, db_schema: psycopg.Connection[psycopg.rows.TupleRow]
+    ) -> None:
+        read = content.read_sections([_READ_A, _READ_B], conn=db_schema)
+
+        assert set(read) == {_READ_A, _READ_B}
+        for source, chunks in read.items():
+            assert chunks
+            assert all(isinstance(chunk, Chunk) for chunk in chunks)
+            assert {SourceRef(page_slug=c.page_slug, section_id=c.section_id) for c in chunks} == {source}
+
+    @pytest.mark.usefixtures("seeded_sections")
+    def test_a_sections_chunks_are_ordered_by_chunk_index(
+        self, db_schema: psycopg.Connection[psycopg.rows.TupleRow]
+    ) -> None:
+        read = content.read_sections([_READ_A], conn=db_schema)
+
+        assert [chunk.chunk_index for chunk in read[_READ_A]] == sorted(_READ_A_CHUNK_INDEXES)
+
+    @pytest.mark.usefixtures("seeded_sections")
+    def test_a_section_with_no_chunks_is_absent(
+        self, db_schema: psycopg.Connection[psycopg.rows.TupleRow]
+    ) -> None:
+        read = content.read_sections([_READ_A, _UNSEEDED], conn=db_schema)
+
+        assert set(read) == {_READ_A}
+
+    def test_no_sections_read_nothing(self, db_schema: psycopg.Connection[psycopg.rows.TupleRow]) -> None:
+        assert content.read_sections([], conn=db_schema) == {}

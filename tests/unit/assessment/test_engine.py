@@ -17,10 +17,12 @@ from civica.assessment.engine import (
     QuestionGenerationError,
     generate_mock_exam,
     generate_quiz,
+    generate_quiz_from_groups,
 )
 from civica.assessment.errors import InsufficientMaterialError
 from civica.assessment.prompts import QUIZ_PROMPTS
 from civica.assessment.scoring import MOCK_EXAM_TIME_LIMIT_SECONDS, MockExam, Quiz
+from civica.domain.chunk import Chunk
 from civica.domain.question import Question, QuestionKind
 from civica.domain.themes import (
     EXAM_QUESTION_COUNTS,
@@ -50,6 +52,7 @@ from tests.support.assessment import (
     generated_item_explanation,
     generated_item_text,
     grouped_generation_reply,
+    make_content_chunk,
     reject_all_critic,
 )
 from tests.support.users import USER_ID
@@ -1278,3 +1281,135 @@ class TestGeneratedAssessmentLogsAnswers:
         assert [call.question_id for call in calls] == [q.question_id for q in exam.questions]
         assert all(call.is_correct for call in calls)
         assert result.passed is True
+
+
+# ---------------------------------------------------------------------------
+# Tests: generate_quiz_from_groups (passages already chosen, no search)
+# ---------------------------------------------------------------------------
+
+_GROUP_THEME = _THEME
+# Group 1 holds two chunks of one section, group 2 spans two sections, group 3 is a plain Chunk.
+_ONE_SECTION_GROUP = (make_content_chunk(_GROUP_THEME, 0, 0), make_content_chunk(_GROUP_THEME, 0, 1))
+_TWO_SECTION_GROUP = (make_content_chunk(_GROUP_THEME, 1), make_content_chunk(_GROUP_THEME, 2))
+_PLAIN_CHUNK_GROUP = (make_content_chunk(_GROUP_THEME, 3).chunk,)
+_GROUPS: tuple[Sequence[Chunk | ContentChunk], ...] = (
+    _ONE_SECTION_GROUP,
+    _TWO_SECTION_GROUP,
+    _PLAIN_CHUNK_GROUP,
+)
+# The stem the default fake model writes for group 2 on its first call.
+_SECOND_GROUP_STEM = generated_item_text(0, 1)
+
+
+def _as_chunk(item: Chunk | ContentChunk) -> Chunk:
+    return item.chunk if isinstance(item, ContentChunk) else item
+
+
+def _group_refs(group: Sequence[Chunk | ContentChunk]) -> set[SourceRef]:
+    return {SourceRef(page_slug=_as_chunk(c).page_slug, section_id=_as_chunk(c).section_id) for c in group}
+
+
+def _quiz_from_groups(
+    fakes: _Fakes,
+    groups: Sequence[Sequence[Chunk | ContentChunk]] = _GROUPS,
+    *,
+    critic: CritiqueFn | None = None,
+    exclude_stems: frozenset[str] = frozenset(),
+) -> Quiz:
+    return generate_quiz_from_groups(
+        USER_ID,
+        _GROUP_THEME,
+        groups,
+        chat_client=fakes.chat_client,
+        question_store=fakes.question_store,
+        answer_logger=fakes.answer_logger,
+        critic=critic,
+        rejection_store=fakes.rejection_store,
+        exclude_stems=exclude_stems,
+    )
+
+
+@pytest.mark.usefixtures("no_network")
+class TestQuizFromGroups:
+    """One question per given passage group, each citing exactly its group's sections, with no search."""
+
+    def test_one_question_per_group_citing_exactly_its_groups_sections(self, fakes: _Fakes) -> None:
+        quiz = _quiz_from_groups(fakes)
+
+        assert len(quiz.questions) == len(_GROUPS)
+        for question, group in zip(quiz.questions, _GROUPS, strict=True):
+            _assert_well_typed(question)
+            assert question.theme == _GROUP_THEME
+            assert set(question.sources) == _group_refs(group)
+
+    def test_each_groups_passages_are_sent_in_its_own_block(self, fakes: _Fakes) -> None:
+        _quiz_from_groups(fakes)
+
+        human_text = fakes.chat_client.human_text(0)
+        for number, group in enumerate(_GROUPS, start=1):
+            block = _group_block(human_text, number)
+            for chunk in group:
+                assert _as_chunk(chunk).text in block
+
+    def test_makes_one_model_call_and_saves_the_questions(self, fakes: _Fakes) -> None:
+        quiz = _quiz_from_groups(fakes)
+
+        assert fakes.chat_client.invocation_count == 1
+        assert fakes.question_store.saved_questions == list(quiz.questions)
+        assert quiz.user_id == USER_ID
+
+    def test_carries_no_grounding_because_no_passage_was_searched(self, fakes: _Fakes) -> None:
+        assert _quiz_from_groups(fakes).grounding is None
+
+
+@pytest.mark.usefixtures("no_network")
+class TestQuizFromGroupsExcludesStems:
+    """A generated question whose stem is excluded is dropped, not regenerated."""
+
+    def test_an_excluded_stem_is_dropped_and_the_quiz_comes_back_shorter(self, fakes: _Fakes) -> None:
+        quiz = _quiz_from_groups(fakes, exclude_stems=frozenset({_SECOND_GROUP_STEM}))
+
+        assert [q.text for q in quiz.questions] == [generated_item_text(0, 0), generated_item_text(0, 2)]
+        assert fakes.chat_client.invocation_count == 1
+        assert _SECOND_GROUP_STEM not in {q.text for q in fakes.question_store.saved_questions}
+
+    def test_every_stem_excluded_raises_question_generation_error(self, fakes: _Fakes) -> None:
+        every_stem = frozenset(generated_item_text(0, i) for i in range(len(_GROUPS)))
+
+        with pytest.raises(QuestionGenerationError):
+            _quiz_from_groups(fakes, exclude_stems=every_stem)
+
+    def test_a_stem_matching_only_in_part_is_kept(self, fakes: _Fakes) -> None:
+        quiz = _quiz_from_groups(fakes, exclude_stems=frozenset({_SECOND_GROUP_STEM[:-1]}))
+
+        assert len(quiz.questions) == len(_GROUPS)
+
+
+@pytest.mark.usefixtures("no_network")
+def test_quiz_from_groups_the_critic_empties_raises_question_generation_error(fakes: _Fakes) -> None:
+    with pytest.raises(QuestionGenerationError):
+        _quiz_from_groups(fakes, critic=reject_all_critic)
+
+    assert fakes.question_store.saved_questions == []
+
+
+@pytest.mark.usefixtures("no_network")
+class TestQuizExcludesStems:
+    """A searched quiz drops a question whose stem is excluded, and never saves it."""
+
+    def test_an_excluded_stem_is_dropped_and_not_saved(self, fakes: _Fakes) -> None:
+        quiz = generate_quiz(
+            USER_ID,
+            _THEME,
+            _QUIZ_SIZE,
+            retriever=fakes.retriever,
+            chat_client=fakes.chat_client,
+            question_store=fakes.question_store,
+            answer_logger=fakes.answer_logger,
+            rejection_store=fakes.rejection_store,
+            exclude_stems=frozenset({_SECOND_GROUP_STEM}),
+        )
+
+        assert [q.text for q in quiz.questions] == [generated_item_text(0, 0), generated_item_text(0, 2)]
+        assert fakes.chat_client.invocation_count == 1
+        assert fakes.question_store.saved_questions == list(quiz.questions)

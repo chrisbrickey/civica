@@ -8,8 +8,8 @@ Every rejection is logged. Pass e.g. LlmCritic() as critic to enable it.
 """
 
 import logging
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass, replace
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
@@ -28,6 +28,7 @@ from civica.assessment.store import (
     Rejection,
     RejectionStore,
 )
+from civica.domain.chunk import Chunk
 from civica.domain.question import Question, QuestionKind
 from civica.domain.source_ref import SourceRef
 from civica.domain.themes import (
@@ -47,6 +48,7 @@ __all__ = [
     "QuestionGenerationError",
     "generate_mock_exam",
     "generate_quiz",
+    "generate_quiz_from_groups",
 ]
 
 logger = logging.getLogger(__name__)
@@ -283,6 +285,7 @@ def _generate_themed(
     *,
     retriever: SearchFn,
     services: _Collaborators,
+    exclude_stems: Collection[str] = (),
 ) -> _Themed:
     queries = _SUBTOPIC_QUERIES.get(theme, (theme.display_name_fr,))
     results = [retriever(query, theme) for query in queries]
@@ -293,17 +296,36 @@ def _generate_themed(
         raise InsufficientMaterialError(theme, queries)
 
     groups = _group_chunks(chunks, n)
-    kinds = _kinds(n, scenario_count)
+    themed = _generate_from_groups(
+        theme, groups, _kinds(n, scenario_count), services, exclude_stems
+    )
+    return replace(themed, chunks_retrieved=retrieved, searches=len(queries))
+
+
+def _generate_from_groups(
+    theme: Theme,
+    groups: Sequence[Sequence[ContentChunk]],
+    kinds: Sequence[QuestionKind],
+    services: _Collaborators,
+    exclude_stems: Collection[str],
+) -> _Themed:
+    """Generate one question per group, drop excluded stems, then run the critic if enabled."""
     questions = _generate_batch(theme, groups, kinds, services.client)
-    if services.critic is None:
+    kept = [i for i, question in enumerate(questions) if question.text not in exclude_stems]
+    questions = [questions[i] for i in kept]
+    groups = [groups[i] for i in kept]
+    kinds = [kinds[i] for i in kept]
+    if not questions:
+        pairs: tuple[tuple[int, Question], ...] = ()
+    elif services.critic is None:
         pairs = tuple(enumerate(questions))
     else:
         pairs = _refine(theme, questions, groups, kinds, services, services.critic)
     return _Themed(
         questions=tuple(question for _, question in pairs),
         groups=tuple(groups[position] for position, _ in pairs),
-        chunks_retrieved=retrieved,
-        searches=len(queries),
+        chunks_retrieved=0,
+        searches=0,
     )
 
 
@@ -347,8 +369,9 @@ def generate_quiz(
     answer_logger: AnswerLogger = log_answer,
     critic: CritiqueFn | None = None,
     rejection_store: RejectionStore | None = None,
+    exclude_stems: Collection[str] = (),
 ) -> Quiz:
-    """Generate and save up to `n` knowledge questions for `theme`; an enabled critic may leave it short.
+    """Generate and save up to `n` knowledge questions for `theme`; the critic or `exclude_stems` may leave it short.
 
     Raises QuestionGenerationError. The critic is off by default; pass e.g. LlmCritic() to enable it.
     """
@@ -357,14 +380,53 @@ def generate_quiz(
     services = _collaborators(chat_client, critic, rejection_store)
     store = question_store if question_store is not None else PostgresQuestionStore()
 
-    themed = _generate_themed(theme, n, 0, retriever=retriever, services=services)
-    questions = themed.questions
-    if not questions:
-        raise QuestionGenerationError(f"No question passed the critic for theme {theme.slug!r}")
-    store.save(questions, QUIZ_PROMPTS.version)
-    return Quiz(
-        user_id=user_id, questions=questions, answer_logger=answer_logger, grounding=_grounding(themed)
+    themed = _generate_themed(
+        theme, n, 0, retriever=retriever, services=services, exclude_stems=exclude_stems
     )
+    return _save_quiz(user_id, theme, themed, store, answer_logger, _grounding(themed))
+
+
+def _save_quiz(
+    user_id: UserId,
+    theme: Theme,
+    themed: _Themed,
+    store: QuestionStore,
+    answer_logger: AnswerLogger,
+    grounding: QuizGrounding | None,
+) -> Quiz:
+    if not themed.questions:
+        raise QuestionGenerationError(f"No new question passed the critic for theme {theme.slug!r}")
+    store.save(themed.questions, QUIZ_PROMPTS.version)
+    return Quiz(user_id=user_id, questions=themed.questions, answer_logger=answer_logger, grounding=grounding)
+
+
+def generate_quiz_from_groups(
+    user_id: UserId,
+    theme: Theme,
+    groups: Sequence[Sequence[Chunk | ContentChunk]],
+    *,
+    chat_client: BaseChatModel | None = None,
+    question_store: QuestionStore | None = None,
+    answer_logger: AnswerLogger = log_answer,
+    critic: CritiqueFn | None = None,
+    rejection_store: RejectionStore | None = None,
+    exclude_stems: Collection[str] = (),
+) -> Quiz:
+    """One knowledge question per given passage group, with no search and so no grounding record.
+
+    Questions whose stem is in `exclude_stems` are dropped, not regenerated. Raises QuestionGenerationError.
+    """
+    services = _collaborators(chat_client, critic, rejection_store)
+    store = question_store if question_store is not None else PostgresQuestionStore()
+    # Passages read by section have no similarity to a query, so a plain Chunk gets a placeholder.
+    content_groups = [
+        [c if isinstance(c, ContentChunk) else ContentChunk(chunk=c, similarity=1.0) for c in group]
+        for group in groups
+    ]
+    themed = _generate_from_groups(
+        theme, content_groups, _kinds(len(content_groups), 0), services, exclude_stems
+    )
+    return _save_quiz(user_id, theme, themed, store, answer_logger, None)
 
 
 def generate_mock_exam(

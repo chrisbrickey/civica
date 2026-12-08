@@ -33,6 +33,7 @@ _STATE_TYPES: Final = (
     ("civica.assessment.grounding", "QuizGrounding"),
     ("civica.domain.question", "Question"),
     ("civica.domain.question", "QuestionKind"),
+    ("civica.domain.source_ref", "SourceRef"),
     ("civica.domain.themes", "Theme"),
     ("civica.explanation.engine", "Explanation"),
     ("civica.graph.answers", "AnswerResult"),
