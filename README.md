@@ -5,7 +5,7 @@ Civica is an LLM-enabled learning coach that prepares users for the [civics exam
 Civica draws content and cites sources exclusively from the official study materials published by le Ministère de l'Intérieur, captured and embedded by Civica's ingestion pipeline. A critic pass rejects any question the source text does not support to avoid reliance on freeform LLM knowledge.
 
 <p align="center">
-  <img src="docs/images/civica-coaching-screenshot.jpg" alt="Civica coaching page showing a lesson followed by a comprehension check" width="600">
+  <img src="docs/images/civica-coaching-screenshot.jpeg" alt="Civica coaching page showing a lesson followed by a comprehension check" width="600">
 </p>
 
 
@@ -40,7 +40,7 @@ To run on your local machine, see [Dev Guide](docs/DEVELOPMENT.md) for setup ins
 
 Click the **Mastery** chart icon to display your progress against each theme.
 
-<img src="docs/images/civica-mastery-screenshot.jpg" alt="Civica mastery page showing progress cards for each exam theme" width="600">
+<img src="docs/images/civica-mastery-screenshot.jpeg" alt="Civica mastery page showing progress cards for each exam theme" width="600">
 
 
 ## Architecture
