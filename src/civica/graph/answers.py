@@ -28,11 +28,6 @@ class AnswerResult:
     is_correct: bool
 
 
-def answer_message(number: int) -> str:
-    """The learner message shown for an answer where `number` is 1-indexed (not 0-indexed)."""
-    return f"Answered question {number}"
-
-
 def answer_recap(result: AnswerResult) -> str:
     """The session summary an answer turn saves."""
     return f"Answered 1 on {result.theme.slug}: {'right' if result.is_correct else 'wrong'}."

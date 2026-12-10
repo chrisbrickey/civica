@@ -106,10 +106,14 @@ class TurnRunner:
         with self._lock:
             if user_id in self._live:
                 raise TurnAlreadyRunning(f"User {user_id} already has a turn running")
-            turn = ActiveTurn(graph_input["learner_message"])
+            turn = ActiveTurn(graph_input.get("learner_message") or self._saved_message(user_id))
             self._live[user_id] = turn
         threading.Thread(target=self._run, args=(user_id, graph_input, turn), daemon=True).start()
         return turn
+
+    def _saved_message(self, user_id: UserId) -> str:
+        """The learner message on the user's saved turn; empty on a new thread."""
+        return str(self._graph.get_state(coach_config(user_id)).values.get("learner_message", ""))
 
     def active(self, user_id: UserId) -> ActiveTurn | None:
         """The user's live turn, or None once it has ended."""

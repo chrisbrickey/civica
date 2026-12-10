@@ -3,7 +3,8 @@
 import logging
 import re
 import threading
-from collections.abc import Generator, Iterator, Sequence
+from collections.abc import Generator, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Final
 
 import pytest
@@ -11,6 +12,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
 
+from civica.domain.user import UserId
 from civica.graph.graph import MEMORY_WRITER, PLANNER, SCORE_ANSWER, InputKind
 from civica.graph.nodes import PLANNER_MODEL, PLANNER_TOOLS, START_TURN, PlannerContext
 from civica.graph.planner import HaltReason, ToolCall
@@ -28,6 +30,9 @@ from tests.support.users import OTHER_USER_ID, USER_ID
 # ---------------------------------------------------------------------------
 
 _GRAPH_INPUT: Final = {"kind": InputKind.MESSAGE, "learner_message": "sample-learner-message-001"}
+# An answer turn carries no learner message of its own.
+_ANSWER_INPUT: Final = {"kind": InputKind.ANSWER, "question_id": "sample-question-001", "chosen_index": 0}
+_SAVED_MESSAGE: Final = "sample-saved-learner-message"
 _SUBGRAPH: Final = ("planner:sample-task-001",)
 _TURN_ID: Final = "sample-turn-id-001"
 _FAILURE_TEXT: Final = "sample-graph-failure"
@@ -118,19 +123,35 @@ def _models() -> tuple[BaseChatModel, ...]:
     )
 
 
+@dataclass(frozen=True)
+class _SavedState:
+    """The part of a LangGraph StateSnapshot the runner reads."""
+
+    values: Mapping[str, object]
+
+
 class _FakeGraph:
     """Calls each of `models` once per turn, replays a script of stream events, then raises `failure` if set."""
 
     def __init__(
-        self, script: Sequence[_StreamEvent | _Pause], failure: Exception | None, models: Sequence[BaseChatModel]
+        self,
+        script: Sequence[_StreamEvent | _Pause],
+        failure: Exception | None,
+        models: Sequence[BaseChatModel],
+        saved: Mapping[str, Mapping[str, object]],
     ) -> None:
         self._script = script
         self._failure = failure
         self._models = models
+        self._saved = saved
         self.paused = threading.Event()
         self.resume = threading.Event()
         self.contexts: list[PlannerContext] = []
         self.configs: list[RunnableConfig] = []
+
+    def get_state(self, config: RunnableConfig) -> _SavedState:
+        """The saved values of the config's thread; empty for a thread with no saved turn."""
+        return _SavedState(self._saved.get(config["configurable"]["thread_id"], {}))
 
     def stream(
         self,
@@ -169,8 +190,9 @@ class _GraphFactory:
         *script: _StreamEvent | _Pause,
         failure: Exception | None = None,
         models: Sequence[BaseChatModel] = (),
+        saved: Mapping[str, Mapping[str, object]] | None = None,
     ) -> _FakeGraph:
-        graph = _FakeGraph(script, failure, models)
+        graph = _FakeGraph(script, failure, models, saved or {})
         self._graphs.append(graph)
         return graph
 
@@ -200,6 +222,11 @@ def _start_and_pause(runner: TurnRunner, graph: _FakeGraph) -> ActiveTurn:
 
 def _failing_graph(make_graph: _GraphFactory) -> _FakeGraph:
     return make_graph(_START, _model_update(_READ_CALL), failure=ValueError(_FAILURE_TEXT))
+
+
+def _saved_for(user_id: UserId, learner_message: str) -> dict[str, Mapping[str, object]]:
+    """Saved graph values holding `learner_message` on the user's coach thread."""
+    return {coach_config(user_id)["configurable"]["thread_id"]: {"learner_message": learner_message}}
 
 
 @pytest.fixture()
@@ -257,6 +284,25 @@ def test_turn_keeps_the_learner_message(make_graph: _GraphFactory) -> None:
     turn = _run_to_end(TurnRunner(make_graph(*_FULL_TURN)))
 
     assert turn.learner_message == _GRAPH_INPUT["learner_message"]
+
+
+def test_answer_turn_keeps_the_learner_message_of_the_users_saved_turn(make_graph: _GraphFactory) -> None:
+    runner = TurnRunner(make_graph(*_ANSWER_TURN, saved=_saved_for(USER_ID, _SAVED_MESSAGE)))
+
+    # Set before start returns, so no wait on the worker thread is needed.
+    turn = runner.start(USER_ID, _ANSWER_INPUT)
+
+    assert turn.learner_message == _SAVED_MESSAGE
+
+
+def test_answer_turn_on_a_thread_with_no_saved_turn_has_an_empty_learner_message(
+    make_graph: _GraphFactory,
+) -> None:
+    runner = TurnRunner(make_graph(*_ANSWER_TURN, saved=_saved_for(USER_ID, _SAVED_MESSAGE)))
+
+    turn = runner.start(OTHER_USER_ID, _ANSWER_INPUT)
+
+    assert turn.learner_message == ""
 
 
 def test_turn_runs_with_the_user_in_its_context(make_graph: _GraphFactory) -> None:

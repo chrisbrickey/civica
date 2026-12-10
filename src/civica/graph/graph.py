@@ -62,15 +62,14 @@ class InputKind(StrEnum):
 
 class GraphInput(TypedDict):
     kind: InputKind
-    learner_message: str
-    # Set only on an answer turn.
-    question_id: NotRequired[str]
+    learner_message: NotRequired[str]   # set only on a message turn
+    question_id: NotRequired[str]       # set only on an answer turn
     chosen_index: NotRequired[int]
 
 
 class GraphState(GraphInput):
     reply: str
-    turn_id: str # set by the node that opens the turn
+    turn_id: str                        # set by the node that opens the turn
     lesson: Explanation | None
     quiz_questions: list[Question]
     quiz_grounding: QuizGrounding | None

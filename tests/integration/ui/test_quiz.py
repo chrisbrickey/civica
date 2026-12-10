@@ -1,9 +1,10 @@
 """Integration tests for asking the coach for a quiz and answering its questions."""
 
+from collections.abc import Awaitable, Callable
 from string import ascii_uppercase
 
 import pytest
-from nicegui import ui
+from nicegui import ElementFilter, ui
 from nicegui.testing import User
 
 from civica.domain.question import Question
@@ -12,7 +13,7 @@ from civica.graph.graph import InputKind
 from civica.graph.nodes import PlannerContext
 from civica.ui.pages.coach import CORRECT_TEXTS, MISSED_TEXT
 from civica.ui.turns import CoachGraph, TurnRunner, coach_config
-from tests.support.answers import EXPIRED_REPLY, VIA_ANSWER, answer_message
+from tests.support.answers import EXPIRED_REPLY, VIA_ANSWER
 from tests.support.assessment import (
     OPTION_COUNT,
     SAMPLE_CORRECT_INDEX,
@@ -41,6 +42,7 @@ from tests.support.coach import (
     click_marked,
     coach_lines,
     finish_quiz_me,
+    finish_turn,
     held_turn_is_shown,
     is_locked,
     labelled,
@@ -62,7 +64,13 @@ from tests.support.coach import (
 )
 from tests.support.logs import UNKNOWN_TURN_ID, events, lines_from, only
 from tests.support.planner import DEFAULT_THEME, ControlledPlannerModel, PlannerFakes, final_message
-from tests.support.ui import INTRO_OPEN_MARKER, LOGOUT_MARKER, QUIZ_MARKER, QUIZ_ME_MARKER, TEACH_ME_MARKER
+from tests.support.ui import (
+    INTRO_OPEN_MARKER,
+    LOGOUT_MARKER,
+    QUIZ_MARKER,
+    QUIZ_ME_MARKER,
+    TEACH_ME_MARKER,
+)
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -124,6 +132,42 @@ def _assert_missed_then_stored_explanation(result: str, explanation: str) -> Non
 
 def _answer_lines(caplog: pytest.LogCaptureFixture) -> list[dict[str, str]]:
     return [fields for event, fields in coach_lines(caplog) if event == _TURN_REQUEST and fields["via"] == VIA_ANSWER]
+
+
+def _learner_bubbles(user: User) -> list[str]:
+    """The text of each learner (sent) chat bubble on the page, in page order."""
+    assert user.client is not None
+    with user.client:
+        bubbles = [bubble for bubble in ElementFilter(kind=ui.chat_message) if bubble.props.get("sent")]
+    return ["\n".join(part.content for part in bubble.descendants() if isinstance(part, ui.html)) for bubble in bubbles]
+
+
+# Brings up a quiz and returns the learner message that started that turn.
+_StartQuiz = Callable[[User, ControlledPlannerModel, FakeChatModel, TurnRunner, UserId], Awaitable[str]]
+
+
+async def _quiz_from_quiz_me(
+    user: User,
+    planner_model: ControlledPlannerModel,
+    content_model: FakeChatModel,
+    turn_runner: TurnRunner,
+    user_id: UserId,
+) -> str:
+    script_quiz_only(planner_model)
+    await finish_quiz_me(user, turn_runner, user_id)
+    return QUIZ_ME_TEXT
+
+
+async def _quiz_from_typed_prompt(
+    user: User,
+    planner_model: ControlledPlannerModel,
+    content_model: FakeChatModel,
+    turn_runner: TurnRunner,
+    user_id: UserId,
+) -> str:
+    script_lesson_with_quiz(planner_model, content_model)
+    await finish_turn(user, turn_runner, user_id, PROMPT)
+    return PROMPT
 
 
 # ---------------------------------------------------------------------------
@@ -349,7 +393,6 @@ class TestAnswering:
             LoggedAnswer(learner_id, DEFAULT_THEME, question.question_id, _WRONG_INDEX, SAMPLE_CORRECT_INDEX, False)
         ]
         assert planner_model.invocation_count == planner_calls
-        await see(signed_in_user, answer_message(1))
 
     async def test_a_right_answer_says_it_is_correct(
         self,
@@ -556,3 +599,48 @@ class TestAnswering:
         )
         for learner_text in learner_texts:
             assert learner_text not in app_logs.text
+
+
+# ---------------------------------------------------------------------------
+# The learner's message while answering
+# ---------------------------------------------------------------------------
+
+
+class TestLearnerMessageWhileAnswering:
+    """The learner bubble shows the message that started the turn."""
+
+    @pytest.fixture()
+    def coach_graph(self, planner_fakes: PlannerFakes, planner_model: ControlledPlannerModel) -> CoachGraph:
+        return scoring_graph(planner_fakes, planner_model)
+
+    @pytest.mark.parametrize("start_quiz", [_quiz_from_typed_prompt, _quiz_from_quiz_me], ids=["typed", "quiz_me"])
+    async def test_after_answering_the_learner_bubble_shows_the_message_that_started_the_turn(
+        self,
+        signed_in_user: User,
+        planner_model: ControlledPlannerModel,
+        content_model: FakeChatModel,
+        turn_runner: TurnRunner,
+        learner_id: UserId,
+        start_quiz: _StartQuiz,
+    ) -> None:
+        """Scenario: the learner brings up a quiz, then answers."""
+        message = await start_quiz(signed_in_user, planner_model, content_model, turn_runner, learner_id)
+
+        await answer_question(signed_in_user, turn_runner, learner_id, 0, _WRONG_INDEX)
+
+        await wait_until(lambda: result_text(signed_in_user).startswith(MISSED_TEXT))
+        assert _learner_bubbles(signed_in_user) == [message]
+
+    async def test_after_answering_and_reloading_the_learner_bubble_shows_the_message_that_started_the_turn(
+        self, signed_in_user: User, planner_model: ControlledPlannerModel, turn_runner: TurnRunner, learner_id: UserId
+    ) -> None:
+        """Scenario: the learner presses Quiz me, answers, then reloads."""
+        script_quiz_only(planner_model)
+        await finish_quiz_me(signed_in_user, turn_runner, learner_id)
+        await answer_question(signed_in_user, turn_runner, learner_id, 0, _WRONG_INDEX)
+
+        await signed_in_user.open("/")
+
+        await see(signed_in_user, _QUIZ_QUESTION)
+        await wait_until(lambda: is_locked(signed_in_user, 0))
+        assert _learner_bubbles(signed_in_user) == [QUIZ_ME_TEXT]
