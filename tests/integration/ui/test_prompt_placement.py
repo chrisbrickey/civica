@@ -1,4 +1,4 @@
-"""Integration tests for where the prompt sits and how the page scrolls when a turn is drawn."""
+"""Integration tests for where the coach content sits and how the page scrolls when a turn is drawn."""
 
 import pytest
 from nicegui import ui
@@ -24,6 +24,7 @@ from tests.support.coach import (
 from tests.support.planner import ControlledPlannerModel
 from tests.support.ui import (
     CHAT_MARKER,
+    COLUMN_MARKER,
     INTRO_CARD_MARKER,
     PROMPT_INPUT_MARKER,
     QUIZ_MARKER,
@@ -38,6 +39,8 @@ _QUESTION_TEXT = question_texts(QUIZ_AFTER_LESSON_CALL, 1)[0]
 
 _SCROLL_TO_END_SIGN = "scrollHeight"
 _SCRIPT_MESSAGE = "run_javascript"
+_CENTERED_CLASS = "mx-auto"
+_MAX_WIDTH_PREFIX = "max-w-"
 
 
 # ---------------------------------------------------------------------------
@@ -141,6 +144,32 @@ async def test_after_a_lesson_and_quiz_the_prompt_follows_them(
     await _see_finished_lesson_and_quiz(signed_in_user, turn_runner, learner_id)
 
     _assert_prompt_follows_the_turn_area(signed_in_user)
+
+
+# ---------------------------------------------------------------------------
+# The centered column
+# ---------------------------------------------------------------------------
+
+
+def _width_caps(column: ui.element) -> list[str]:
+    return [name for name in column.classes if name.startswith(_MAX_WIDTH_PREFIX)]
+
+
+async def test_the_turn_area_and_prompt_share_one_centered_column_of_capped_width(signed_in_user: User) -> None:
+    await signed_in_user.should_see(marker=INTRO_CARD_MARKER)
+    column = the(signed_in_user, COLUMN_MARKER)
+
+    for marker in (CHAT_MARKER, PROMPT_INPUT_MARKER, SUBMIT_MARKER):
+        assert column in _ancestors(the(signed_in_user, marker)), f"{marker!r} is outside the centered column"
+    assert _CENTERED_CLASS in column.classes
+    assert _width_caps(column), "the column has no width cap"
+
+
+@pytest.mark.parametrize("dev_mode", [True])
+async def test_in_developer_mode_the_column_is_uncapped_so_panels_fit_beside_responses(signed_in_user: User) -> None:
+    await signed_in_user.should_see(marker=INTRO_CARD_MARKER)
+
+    assert not _width_caps(the(signed_in_user, COLUMN_MARKER))
 
 
 # ---------------------------------------------------------------------------

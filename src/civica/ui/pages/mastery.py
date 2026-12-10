@@ -54,16 +54,16 @@ _LEVELS: Final = (
     (0.0, _LevelStyle("Needs work", ring=NEEDS_WORK_RING_NAME, text=NEEDS_WORK_TEXT_NAME)),
 )
 _NOT_STARTED_LEVEL: Final = _LevelStyle(_NOT_STARTED_TEXT, ring=NOT_STARTED_RING_NAME, text=NOT_STARTED_TEXT_NAME)
-_RING_SIZE: Final = "112px"
-_RING_PROPS: Final = f"thickness=0.18 track-color={RING_TRACK_NAME}"
-_CARD_CLASSES: Final = "items-center text-center gap-3 p-6 rounded-xl shadow-sm"
+_RING_SIZE: Final = "6.6rem"
+_RING_PROPS: Final = f"thickness=0.3 track-color={RING_TRACK_NAME}"
+_CARD_CLASSES: Final = "items-center text-center gap-2.5 p-4 rounded-xl shadow-sm"
 # Chips tint the level ring color, mixed into the white card.
 _CHIP_TINT_PERCENT: Final = 15
-_CHIP_CLASSES: Final = "text-caption text-weight-medium px-3 py-1 rounded-full"
+_CHIP_CLASSES: Final = "text-weight-medium px-3.5 py-1 rounded-full text-[0.95rem]"
 _PERCENT_STEP: Final = Decimal("1")
 _CARD_GRID_CLASSES: Final = "w-full grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-5"
-# Three lines tall, so level labels line up across cards whatever the name length.
-_THEME_NAME_CLASSES: Final = "text-subtitle1 text-weight-medium leading-snug min-h-[3lh]"
+# Balanced wrapping; three lines tall, so level labels line up across cards whatever the name length.
+_THEME_NAME_CLASSES: Final = "text-[1.1rem] font-semibold leading-snug text-balance min-h-[3lh]"
 _EXPLAINER: Final = (
     "Mastery is the share of each theme for which you have earned credit, weighted by section length.",
     "A correct answer earns credit in the sections referenced by a question. "
@@ -114,7 +114,7 @@ def register(deps: AppDeps) -> None:
                 ui.button("Back to coach", on_click=lambda: ui.navigate.to(HOME_PATH)).props(
                     "flat color=white"
                 ).mark("back-to-coach")
-                ui.button("Log out", on_click=lambda: log_out(user.user_id, logger)).props("flat color=white").mark("logout")
+                ui.button("Log out", on_click=lambda: log_out(user.user_id, logger)).props("color=primary").mark("logout")
 
         try:
             store = deps.graph.store
@@ -128,10 +128,10 @@ def register(deps: AppDeps) -> None:
             ui.label(_FAILED_TEXT).classes("text-negative")
             return
 
-        with ui.column().classes("w-full max-w-6xl mx-auto px-6 py-10 gap-8"):
+        with ui.column().classes("w-full max-w-[81rem] mx-auto px-6 pt-4 pb-10 gap-5"):
             with ui.column().classes("gap-1"):
-                ui.label(_HEADING).classes("text-h4 text-weight-bold")
-                ui.label(_SUBTITLE).classes(f"text-subtitle1 {MUTED_TEXT_CLASS}")
+                ui.label(_HEADING).classes("text-[1.65rem] leading-tight font-bold")
+                ui.label(_SUBTITLE).classes(f"text-[1.2rem] {MUTED_TEXT_CLASS}")
             with ui.element("div").classes(_CARD_GRID_CLASSES):
                 for theme in EXAM_QUESTION_COUNTS:
                     value = mastery.get(theme)
@@ -141,7 +141,7 @@ def register(deps: AppDeps) -> None:
                         with ui.circular_progress(
                             value=shown, show_value=False, size=_RING_SIZE, color=level.ring
                         ).props(_RING_PROPS):
-                            ui.label(_percent_text(shown)).classes(f"text-h5 text-weight-bold text-{level.text}")
+                            ui.label(_percent_text(shown)).classes(f"text-[1.5rem] font-bold text-{level.text}")
                         ui.label(theme.display_name_fr).classes(_THEME_NAME_CLASSES)
                         ui.label(level.label).classes(f"{_CHIP_CLASSES} text-{level.text}").style(_chip_tint(level))
             with ui.column().classes(f"w-full gap-1 text-caption {MUTED_TEXT_CLASS}").mark("mastery-explainer"):

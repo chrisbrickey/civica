@@ -62,7 +62,16 @@ _UNTITLED_SECTION: Final = "Passage"
 _QUIZ_TITLE: Final = "Check your comprehension"
 _PANEL_TITLE: Final = "Developer panel"
 _UNKNOWN_ERROR: Final = "unknown"
-_COMPACT_PROPS: Final = "dense dense-toggle switch-toggle-side"
+# expanded-icon stops Quasar rotating the closed chevron.
+_COMPACT_PROPS: Final = "dense dense-toggle switch-toggle-side expand-icon=chevron_right expanded-icon=expand_more"
+# A dense radio's circle is half its size, so 2rem gives a circle about one line of text tall.
+_RADIO_PROPS: Final = "dense size=2rem"
+# Quasar's default button is taller than the prompt text beside it.
+_SEND_PROPS: Final = "dense"
+# Lesson width plus room for the learner's bubble to sit offset to the right, as in a chat app.
+_COLUMN_CLASSES: Final = "w-full mx-auto max-w-[60rem]"
+# Developer mode drops the cap so each panel fits beside its response.
+_DEV_COLUMN_CLASSES: Final = "w-full mx-auto"
 _POLL_SECONDS: Final = 0.1
 _VERB_SECONDS: Final = 3.0
 # Lets a list directly after a paragraph line render as a list; keeps NiceGUI's default extras.
@@ -74,19 +83,29 @@ _THEME_CSS: Final = f""":root {{
   --civica-quiz-outline: {QUIZ_OUTLINE}; --civica-bubble-text: {BUBBLE_TEXT};
 }}"""
 _LESSON_CSS: Final = _THEME_CSS + """
+/* Sizes are in rem, so they follow the base text size set in theme.py. */
 :root {
-  --civica-panel-width: min(56rem, calc(100vw - 48px));
-  --civica-bubble-padding: 8px; --civica-hook-width: 40px;
+  --civica-panel-width: min(50rem, calc(100vw - 48px));
+  --civica-bubble-padding: 0.8rem; --civica-hook-width: 40px;
 }
 .q-message-text--received { color: var(--civica-lesson-bubble); }
 .q-message-text--sent { color: var(--civica-learner-bubble); }
 /* Quasar paints the bubble with currentColor, so the text color goes on the content. */
 .q-message-text--received .q-message-text-content, .q-message-text--sent .q-message-text-content { color: var(--civica-bubble-text); }
 .q-message-sent { align-self: flex-end; }
+/* Rounded on every corner, no speech tail. The :before tail is a Quasar internal. */
+.q-message-text { border-radius: 0.7rem; min-height: 0; }
+.q-message-text:before { display: none; }
+.q-message-text--received { padding: var(--civica-bubble-padding); }
+.q-message-text--sent { padding: 0.5rem var(--civica-bubble-padding); }
+.q-message-text--sent .q-message-text-content { font-size: 1.25rem; }
 /* The lesson bubble and the welcome card share one outer width; the bubble's padding sits inside it. */
 .civica-panel { width: var(--civica-panel-width); }
-/* On narrow screens the quick actions show only their icon; the tooltip names them. */
-@media (max-width: 600px) { .civica-quick-action .q-btn__content > span:not(.q-icon) { display: none; } }
+/* On narrow screens the quick actions show only their icon; the tooltip names them. Quasar's .block is !important, so collapse the label instead of hiding it. */
+@media (max-width: 600px) {
+  .civica-quick-action .q-btn__content > span:not(.q-icon) { font-size: 0; }
+  .civica-quick-action .q-icon { margin-right: 0; }
+}
 .civica-lesson-body { width: calc(var(--civica-panel-width) - 2 * var(--civica-bubble-padding)); }
 /* After a lesson the quiz hangs off it by a hooked line; its right edge meets the bubble's. */
 .civica-quiz-thread { margin-top: -8px; gap: 0; flex-wrap: nowrap; }
@@ -94,17 +113,26 @@ _LESSON_CSS: Final = _THEME_CSS + """
   flex-shrink: 0; width: 24px; height: 36px; margin-left: 16px;
   border-left: 3px solid var(--civica-quiz-outline); border-bottom: 3px solid var(--civica-quiz-outline); border-radius: 0 0 0 10px;
 }
-.civica-quiz { width: var(--civica-panel-width); border: 3px solid var(--civica-quiz-outline); }
+.civica-quiz { width: var(--civica-panel-width); border: 3px solid var(--civica-quiz-outline); padding: 1.2rem 1.3rem; }
+.civica-quiz .q-icon { font-size: 1.65rem; }
+.civica-quiz .text-weight-medium { font-size: 1.06rem; font-weight: 600; }
+/* Dense radios sit too close together; this spaces the options two lines apart. */
+.civica-quiz .q-radio { font-size: 1rem; min-height: 2rem; }
+.civica-quiz .q-btn { font-size: 0.95rem; font-weight: 700; padding: 0.35rem 1.2rem; }
 .civica-quiz-thread .civica-quiz { width: calc(var(--civica-panel-width) - var(--civica-hook-width)); }
 .civica-quiz-thread .civica-quiz { margin-top: 18px; }
-.nicegui-markdown.civica-lesson h1 { font-size: 1.25rem; line-height: 1.3; font-weight: 500; margin: 0 0 0.4rem; }
+.nicegui-markdown.civica-lesson { line-height: 1.6; }
+.nicegui-markdown.civica-lesson h1 { font-size: 1.06rem; line-height: 1.3; font-weight: 700; margin: 0 0 0.35rem; }
 .nicegui-markdown.civica-lesson :is(h2, h3, h4, h5, h6) {
   font-size: 1rem; line-height: 1.4; font-weight: 700; margin: 0.75rem 0 0.25rem;
 }
+.nicegui-markdown.civica-lesson ul { margin: 0.25rem 0 0.5rem; padding-left: 1.5rem; }
 .nicegui-markdown.civica-lesson > :first-child { margin-top: 0; }
 .civica-quiz-result { white-space: pre-line; }
-.civica-sources { margin-top: 10px; border-top: 1px solid rgba(0, 0, 0, 0.18); font-size: 13.5px; }
-.civica-sources .q-item { min-height: 0; padding: 3px 0; }
+/* The prompt and the spinner verb sit alone in open space, so they read small at body size. */
+.civica-prompt .q-field__native, .civica-running { font-size: 1.1rem; }
+.civica-sources { margin-top: 0.7rem; border-top: 1px solid rgba(0, 0, 0, 0.18); font-size: 0.95rem; }
+.civica-sources .q-item { min-height: 0; padding: 0.5rem 0 0.25rem; }
 .civica-sources .q-item__section--side { min-width: 0; padding-right: 6px; color: inherit; }
 .civica-sources .nicegui-expansion-content { padding: 0 0 0 18px; gap: 0; align-items: stretch; }
 .civica-source-page { font-weight: 500; opacity: 0.75; margin-top: 4px; }
@@ -180,7 +208,7 @@ def _draw_answer_result(item: QuizItemView, answer: AnswerView) -> None:
 def _draw_question(number: int, item: QuizItemView, answer: AnswerView | None, on_answer: OnAnswer) -> None:
     """One question: lettered radio and a submit button. Once answered it is locked and shows its result."""
     labels = {index: f"{letter}. {option}" for index, (letter, option) in enumerate(zip(ascii_uppercase, item.options))}
-    radio = ui.radio(labels, value=answer.chosen_index if answer is not None else None)
+    radio = ui.radio(labels, value=answer.chosen_index if answer is not None else None).props(_RADIO_PROPS)
     submit = ui.button(_SUBMIT_TEXT).mark("quiz-check")
     if answer is not None:
         radio.disable()
@@ -201,7 +229,7 @@ def _draw_quiz_card(items: tuple[QuizItemView, ...], answers: Mapping[str, Answe
     """All questions in one card, numbered and lettered; an answered question is locked."""
     with ui.card().classes("civica-quiz").mark("coach-quiz"):
         with ui.row().classes("items-center gap-2"):
-            ui.icon("quiz")
+            ui.icon("o_quiz")
             ui.label(_QUIZ_TITLE).classes("text-weight-medium")
         for number, item in enumerate(items, start=1):
             ui.separator()
@@ -242,7 +270,7 @@ def _draw_view(view: TurnView, panels: TurnPanels | None, on_answer: OnAnswer) -
 def _draw_running(turn: ActiveTurn) -> None:
     """The learner's message and a spinner whose verb changes every few seconds."""
     ui.chat_message(turn.learner_message, sent=True)
-    with ui.row().classes("items-center gap-2"):
+    with ui.row().classes("items-center gap-2 civica-running"):
         ui.spinner()
         verb = ui.label(random.choice(SPINNER_VERBS)).mark("spinner-verb")
 
@@ -286,16 +314,18 @@ class _CoachPage:
         self._drawn_running = False
 
         ui.add_css(_LESSON_CSS)
-        self._turn_area = ui.column().classes("w-full").mark("coach-chat")
-        self._teach_me = _quick_action(quick_actions, "school", _TEACH_ME_TEXT, "teach-me")
-        self._quiz_me = _quick_action(quick_actions, "quiz", _QUIZ_ME_TEXT, "quiz-me")
+        column = ui.column().classes(_DEV_COLUMN_CLASSES if deps.dev_mode else _COLUMN_CLASSES).mark("coach-column")
+        with column:
+            self._turn_area = ui.column().classes("w-full").mark("coach-chat")
+            # The prompt is page content right after the turn area, not a footer.
+            with ui.row().classes("w-full items-center no-wrap"):
+                self._prompt = ui.input(placeholder=PROMPT_HINT).props(f"maxlength={_MAX_PROMPT_LENGTH}").classes("grow civica-prompt")
+                self._prompt.mark("prompt-input")
+                self._send = ui.button(icon="send").props(_SEND_PROPS).mark("prompt-submit")
+        self._teach_me = _quick_action(quick_actions, "o_school", _TEACH_ME_TEXT, "teach-me")
+        self._quiz_me = _quick_action(quick_actions, "o_quiz", _QUIZ_ME_TEXT, "quiz-me")
         self._teach_me.on_click(lambda: self._submit(_TEACH_ME_TEXT, _VIA_TEACH_ME))
         self._quiz_me.on_click(lambda: self._submit(_QUIZ_ME_TEXT, _VIA_QUIZ_ME))
-        # The prompt is page content right after the turn area, not a footer.
-        with ui.row().classes("w-full items-center no-wrap"):
-            self._prompt = ui.input(placeholder=PROMPT_HINT).props(f"maxlength={_MAX_PROMPT_LENGTH}").classes("grow")
-            self._prompt.mark("prompt-input")
-            self._send = ui.button(icon="send").mark("prompt-submit")
         self._send.on_click(self._submit_typed)
         self._prompt.on("keydown.enter", self._submit_typed)
 

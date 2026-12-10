@@ -10,6 +10,7 @@ from tests.support.coach import the
 from tests.support.theme import (
     background,
     brand_colors,
+    button_fill,
     button_text_color,
     header,
     page_background,
@@ -53,9 +54,7 @@ _HEADER_BUTTONS: Final = (
     (HOME_PATH, MASTERY_OPEN_MARKER),
     (HOME_PATH, TEACH_ME_MARKER),
     (HOME_PATH, QUIZ_ME_MARKER),
-    (HOME_PATH, LOGOUT_MARKER),
     (MASTERY_PATH, BACK_TO_COACH_MARKER),
-    (MASTERY_PATH, LOGOUT_MARKER),
 )
 
 # ---------------------------------------------------------------------------
@@ -131,4 +130,11 @@ async def test_header_buttons_are_flat_with_white_text(signed_in_user: User, pat
     button = the(signed_in_user, marker)
     assert button.props.get("flat") is True, f"{marker!r} should be flat on the header"
     assert button_text_color(button) == _WHITE, f"{marker!r} should have white text on the header"
+
+
+@pytest.mark.parametrize("path", _SIGNED_IN_PATHS, ids=["coach", "mastery"])
+async def test_log_out_is_filled_with_the_primary_color(signed_in_user: User, path: str) -> None:
+    await _open(signed_in_user, path)
+
+    assert button_fill(the(signed_in_user, LOGOUT_MARKER)) == _PRIMARY
 

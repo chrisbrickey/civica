@@ -21,6 +21,8 @@ _MISSING_INPUT_MESSAGE = "Enter a username and a password."
 _SIGN_IN_FAILED_MESSAGE = "Wrong username or password."
 _USERNAME_TAKEN_MESSAGE = "That username is taken."
 _PASSWORD_MISMATCH_MESSAGE = "Passwords do not match."
+# The line that links to the other account page, sized to match Quasar's 16px field labels above it.
+_SWITCH_ROW_CLASSES = "gap-1 text-[1.15rem]"
 
 
 class _Reason(StrEnum):
@@ -96,7 +98,7 @@ def register(deps: AppDeps) -> None:
         username.on("keydown.enter", submit)
         password.on("keydown.enter", submit)
         ui.button("Sign in", on_click=submit).mark("sign-in")
-        with ui.row().classes("gap-1"):
+        with ui.row().classes(_SWITCH_ROW_CLASSES):
             ui.label("If you don't have an account,")
             ui.link("register here.", REGISTER_PATH).mark("register-link")
 
@@ -123,6 +125,6 @@ def register(deps: AppDeps) -> None:
             _complete_sign_in(user_id, username.value)
 
         ui.button("Create account", on_click=submit).mark("create-account")
-        with ui.row().classes("gap-1"):
+        with ui.row().classes(_SWITCH_ROW_CLASSES):
             ui.label("Already have an account?")
             ui.link("Sign in here.", LOGIN_PATH).mark("sign-in-link")

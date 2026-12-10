@@ -35,5 +35,5 @@ def register(deps: AppDeps) -> None:
                 ):
                     ui.tooltip("Mastery")
                 quick_actions = ui.row().classes("items-center no-wrap")
-                ui.button("Log out", on_click=lambda: log_out(user.user_id, logger)).props("flat color=white").mark("logout")
+                ui.button("Log out", on_click=lambda: log_out(user.user_id, logger)).props("color=primary").mark("logout")
         await coach.render(deps, user.user_id, quick_actions)
