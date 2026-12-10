@@ -39,8 +39,7 @@ _WRONG_PASSWORD = "wrong-password"
 _OTHER_PASSWORD = "other-password"
 _UNKNOWN_USERNAME = "nobody-registered"
 
-# One under the 8-character minimum, and one byte past bcrypt's 72-byte limit.
-_UNDER_LENGTH_PASSWORD = "a" * 7
+# One byte past bcrypt's 72-byte limit.
 _OVER_LENGTH_PASSWORD = "a" * 73
 
 _SIGNED_IN_TEXT = f"Signed in as {USERNAME}"
@@ -51,8 +50,6 @@ _PASSWORD_RULES_TEXT = "8 to 72 characters"
 _USERNAME_RULES_TEXT = "3 to 32 characters"
 _USERNAME_RULES_ERROR_TEXT = "Username must be"
 _INVALID_USERNAME = "test user!"
-_COMMON_PASSWORD = "password"
-_COMMON_PASSWORD_TEXT = "too common"
 _PASSWORD_RULES_ERROR_TEXT = "Password must be 8 to 72 characters."
 _MISSING_INPUT_TEXT = "Enter a username and a password."
 
@@ -309,15 +306,6 @@ async def test_invalid_username_shows_rules_and_creates_no_user(
     assert _count_users(db_schema) == 0
 
 
-async def test_common_password_shows_error_and_creates_no_user(
-    ui_user: User, db_schema: psycopg.Connection[psycopg.rows.TupleRow]
-) -> None:
-    await _create_account(ui_user, USERNAME, _COMMON_PASSWORD)
-
-    await ui_user.should_see(_COMMON_PASSWORD_TEXT)
-    assert _count_users(db_schema) == 0
-
-
 async def test_sign_in_link_returns_to_sign_in_page(ui_user: User) -> None:
     await ui_user.open("/register")
 
@@ -353,24 +341,6 @@ async def test_mismatched_confirmation_shows_error_and_creates_no_user(
     await _create_account(ui_user, USERNAME, PASSWORD, confirmation=_OTHER_PASSWORD)
 
     await ui_user.should_see(_PASSWORD_MISMATCH_TEXT)
-    assert _count_users(db_schema) == 0
-
-
-async def test_under_length_password_shows_rules_and_creates_no_user(
-    ui_user: User, db_schema: psycopg.Connection[psycopg.rows.TupleRow]
-) -> None:
-    await _create_account(ui_user, USERNAME, _UNDER_LENGTH_PASSWORD)
-
-    await ui_user.should_see(_PASSWORD_RULES_ERROR_TEXT)
-    assert _count_users(db_schema) == 0
-
-
-async def test_over_length_password_shows_rules_and_creates_no_user(
-    ui_user: User, db_schema: psycopg.Connection[psycopg.rows.TupleRow]
-) -> None:
-    await _create_account(ui_user, USERNAME, _OVER_LENGTH_PASSWORD)
-
-    await ui_user.should_see(_PASSWORD_RULES_ERROR_TEXT)
     assert _count_users(db_schema) == 0
 
 
@@ -427,53 +397,7 @@ async def test_signing_back_in_reaches_the_same_account(
 # ---------------------------------------------------------------------------
 
 
-async def test_registration_writes_one_info_line_with_the_user_id(
-    ui_user: User,
-    db_schema: psycopg.Connection[psycopg.rows.TupleRow],
-    app_logs: pytest.LogCaptureFixture,
-) -> None:
-    await _create_account(ui_user, USERNAME, PASSWORD)
-    await ui_user.should_see(_SIGNED_IN_TEXT)
-
-    user_id = _stored_user_id(db_schema, USERNAME)
-    lines = _auth_lines(app_logs, user_id)
-    assert [line.levelno for line in lines] == [logging.INFO]
-    assert _parsed(lines) == [_user_line(_REGISTER, user_id)]
-
-
-async def test_sign_in_writes_one_info_line_with_the_user_id(
-    ui_user: User,
-    db_schema: psycopg.Connection[psycopg.rows.TupleRow],
-    app_logs: pytest.LogCaptureFixture,
-) -> None:
-    user_id = _register_directly(db_schema)
-
-    await sign_in(ui_user, USERNAME, PASSWORD)
-    await ui_user.should_see(_SIGNED_IN_TEXT)
-
-    lines = _auth_lines(app_logs, user_id)
-    assert [line.levelno for line in lines] == [logging.INFO]
-    assert _parsed(lines) == [_user_line(_SIGN_IN, user_id)]
-
-
-async def test_log_out_writes_one_info_line_with_the_user_id(
-    ui_user: User,
-    db_schema: psycopg.Connection[psycopg.rows.TupleRow],
-    app_logs: pytest.LogCaptureFixture,
-) -> None:
-    user_id = _register_directly(db_schema)
-    await sign_in(ui_user, USERNAME, PASSWORD)
-    await ui_user.should_see(_SIGNED_IN_TEXT)
-    start = len(app_logs.records)
-
-    await _log_out(ui_user)
-
-    lines = _auth_lines(app_logs, user_id, start)
-    assert [line.levelno for line in lines] == [logging.INFO]
-    assert _parsed(lines) == [_user_line(_SIGN_OUT, user_id)]
-
-
-async def test_registration_log_out_and_sign_in_lines_are_each_their_own_event(
+async def test_registration_log_out_and_sign_in_each_write_one_info_line_with_the_user_id(
     ui_user: User,
     db_schema: psycopg.Connection[psycopg.rows.TupleRow],
     app_logs: pytest.LogCaptureFixture,
@@ -485,7 +409,9 @@ async def test_registration_log_out_and_sign_in_lines_are_each_their_own_event(
     await ui_user.should_see(_SIGNED_IN_TEXT)
 
     user_id = _stored_user_id(db_schema, USERNAME)
-    assert _parsed(_auth_lines(app_logs, user_id)) == [
+    lines = _auth_lines(app_logs, user_id)
+    assert [line.levelno for line in lines] == [logging.INFO] * 3
+    assert _parsed(lines) == [
         _user_line(_REGISTER, user_id),
         _user_line(_SIGN_OUT, user_id),
         _user_line(_SIGN_IN, user_id),

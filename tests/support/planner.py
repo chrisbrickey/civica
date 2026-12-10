@@ -59,7 +59,7 @@ GENERATE_QUIZ: Final = "generate_quiz"
 RECORD_OUTCOME: Final = "record_outcome"
 
 # Bounds a held call, so a test that never releases it fails instead of hanging.
-_HOLD_TIMEOUT_SECONDS = 10
+_HOLD_TIMEOUT_SECONDS = 5
 
 # Shapes bind_tools accepts, mirroring BaseChatModel.bind_tools.
 ToolLike = dict[str, Any] | type | Callable[..., Any] | BaseTool  # type: ignore[explicit-any]

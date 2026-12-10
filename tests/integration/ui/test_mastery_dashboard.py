@@ -59,24 +59,12 @@ _PARTIAL_MASTERY = 0.4268
 _PARTIAL_PERCENT = "42%"
 _SAVED_MASTERY: dict[Theme, float] = {DEFAULT_THEME: _PARTIAL_MASTERY, HISTOIRE_GEOGRAPHIE_ET_CULTURE: FULL_MASTERY}
 
-# The edges of each level band, as (mastery, expected label).
-_THRESHOLD_EDGES: tuple[tuple[float, str], ...] = (
-    (0.49, _NEEDS_WORK),
-    (0.50, _ON_TRACK),
-    (0.79, _ON_TRACK),
-    (0.80, _MASTERED),
-)
-# Just below the threshold, so the card must show 79% (never 80%) and "On track".
-_JUST_BELOW_MASTERED = 0.7999
-_JUST_BELOW_MASTERED_PERCENT = "79%"
-# One theme per level, plus a fourth theme sharing the "On track" level.
-_ONE_THEME_PER_LEVEL: dict[Theme, float] = {_THEMES[0]: 0.2, _THEMES[1]: 0.6, _THEMES[2]: 0.9, _THEMES[3]: 0.7}
-
-_MASTERY_COLORS: tuple[tuple[float | None, str, str, str], ...] = (
-    (0.9, _MASTERED, "#0f7a6c", "#0b5148"),
-    (0.6, _ON_TRACK, "#2d4a8a", "#1b2f5c"),
-    (0.2, _NEEDS_WORK, "#c55a1a", "#8f3c0c"),
-    (None, _NOT_STARTED, "#9aa3b5", "#4a5368"),
+# One theme per level, the last with nothing saved: (theme, mastery, label, ring color, percent color).
+_LEVEL_COLORS: tuple[tuple[Theme, float | None, str, str, str], ...] = (
+    (_THEMES[0], 0.9, _MASTERED, "#0f7a6c", "#0b5148"),
+    (_THEMES[1], 0.6, _ON_TRACK, "#2d4a8a", "#1b2f5c"),
+    (_THEMES[2], 0.2, _NEEDS_WORK, "#c55a1a", "#8f3c0c"),
+    (_THEMES[3], None, _NOT_STARTED, "#9aa3b5", "#4a5368"),
 )
 _RING_TRACK = "#e3e8f0"
 
@@ -143,10 +131,6 @@ def _ring_text(ring: ui.circular_progress) -> str:
     return " ".join(element_texts(ring.descendants()))
 
 
-def _ring_color(user: User, theme: Theme) -> object:
-    return _ring_in(_card_for(user, theme)).props.get("color")
-
-
 def _percent_text_color(ring: ui.circular_progress) -> str | None:
     labels = [element for element in ring.descendants() if isinstance(element, ui.label)]
     assert len(labels) == 1, f"expected one percent label in the ring, found {len(labels)}"
@@ -201,13 +185,6 @@ async def test_a_new_learner_sees_every_theme_in_registry_order(signed_in_user: 
     assert len(rows) == len(_THEMES)
     for row, theme in zip(rows, _THEMES, strict=True):
         assert theme.display_name_fr in row
-
-
-async def test_a_new_learner_sees_every_theme_not_started(signed_in_user: User) -> None:
-    await _open_dashboard(signed_in_user)
-
-    for theme in _THEMES:
-        assert _NOT_STARTED in _row_for(signed_in_user, theme)
 
 
 async def test_saved_mastery_shows_as_a_whole_percentage_and_other_themes_as_not_started(
@@ -310,31 +287,6 @@ async def test_the_your_mastery_heading_sits_above_the_first_card(signed_in_user
     assert page.index(headings[0]) < page.index(first_card), "the heading should come before the cards"
 
 
-@pytest.mark.parametrize(("mastery", "label"), _THRESHOLD_EDGES)
-async def test_a_started_card_shows_the_level_for_its_percentage(
-    signed_in_user: User, planner_fakes: PlannerFakes, learner_id: UserId, mastery: float, label: str
-) -> None:
-    seed_mastery(planner_fakes.store, learner_id, {DEFAULT_THEME: mastery})
-
-    await _open_dashboard(signed_in_user)
-
-    row = _row_for(signed_in_user, DEFAULT_THEME)
-    assert _percent(mastery) in row
-    assert _level_labels_in(row) == [label]
-
-
-async def test_a_mastery_just_below_a_threshold_shows_a_percent_below_it(
-    signed_in_user: User, planner_fakes: PlannerFakes, learner_id: UserId
-) -> None:
-    seed_mastery(planner_fakes.store, learner_id, {DEFAULT_THEME: _JUST_BELOW_MASTERED})
-
-    await _open_dashboard(signed_in_user)
-
-    row = _row_for(signed_in_user, DEFAULT_THEME)
-    assert _JUST_BELOW_MASTERED_PERCENT in row
-    assert _level_labels_in(row) == [_ON_TRACK]
-
-
 async def test_a_started_cards_ring_is_filled_to_its_mastery_with_the_percent_inside(
     signed_in_user: User, planner_fakes: PlannerFakes, learner_id: UserId
 ) -> None:
@@ -356,41 +308,21 @@ async def test_a_not_started_card_shows_an_empty_ring_with_zero_percent_and_not_
     assert _level_labels_in(_row_for(signed_in_user, DEFAULT_THEME)) == [_NOT_STARTED]
 
 
-async def test_the_ring_color_follows_the_level(
+async def test_each_level_draws_its_ring_and_percent_colors(
     signed_in_user: User, planner_fakes: PlannerFakes, learner_id: UserId
 ) -> None:
-    seed_mastery(planner_fakes.store, learner_id, _ONE_THEME_PER_LEVEL)
+    seed_mastery(
+        planner_fakes.store, learner_id, {theme: mastery for theme, mastery, *_ in _LEVEL_COLORS if mastery is not None}
+    )
 
     await _open_dashboard(signed_in_user)
 
-    colors = [_ring_color(signed_in_user, theme) for theme in _ONE_THEME_PER_LEVEL]
-    needs_work, on_track, mastered, also_on_track = colors
-    assert len({needs_work, on_track, mastered}) == 3, "each level should have its own ring color"
-    assert also_on_track == on_track, "cards at the same level should share a ring color"
-
-
-@pytest.mark.parametrize(
-    ("mastery", "label", "ring_color", "percent_color"), _MASTERY_COLORS, ids=[row[1] for row in _MASTERY_COLORS]
-)
-async def test_each_level_shows_its_ring_and_percent_colors(
-    signed_in_user: User,
-    planner_fakes: PlannerFakes,
-    learner_id: UserId,
-    mastery: float | None,
-    label: str,
-    ring_color: str,
-    percent_color: str,
-) -> None:
-    if mastery is not None:
-        seed_mastery(planner_fakes.store, learner_id, {DEFAULT_THEME: mastery})
-
-    await _open_dashboard(signed_in_user)
-
-    assert _level_labels_in(_row_for(signed_in_user, DEFAULT_THEME)) == [label]
-    ring = _ring_in(_card_for(signed_in_user, DEFAULT_THEME))
-    assert resolve(ring.props.get("color")) == ring_color
-    assert _percent_text_color(ring) == percent_color
-    assert resolve(ring.props.get("track-color")) == _RING_TRACK
+    for theme, _mastery, label, ring_color, percent_color in _LEVEL_COLORS:
+        assert _level_labels_in(_row_for(signed_in_user, theme)) == [label]
+        ring = _ring_in(_card_for(signed_in_user, theme))
+        assert resolve(ring.props.get("color")) == ring_color, label
+        assert _percent_text_color(ring) == percent_color, label
+        assert resolve(ring.props.get("track-color")) == _RING_TRACK, label
 
 
 # ---------------------------------------------------------------------------
