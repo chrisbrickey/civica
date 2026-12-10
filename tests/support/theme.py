@@ -63,6 +63,13 @@ def button_text_color(button: ui.element) -> str | None:
     return resolve(button.props.get("text-color", button.props.get("color")))
 
 
+def button_fill(button: ui.element) -> str | None:
+    """The fill of a solid button (its `color`), or None for a flat or outlined button."""
+    if button.props.get("flat") or button.props.get("outline"):
+        return None
+    return resolve(button.props.get("color"))
+
+
 def header(user: User) -> ui.element:
     return next(iter(user.find(kind=ui.header).elements))
 

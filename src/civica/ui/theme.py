@@ -42,7 +42,7 @@ NEEDS_WORK_TEXT_NAME: Final = "needs-work-text"
 NOT_STARTED_RING_NAME: Final = "not-started"
 NOT_STARTED_TEXT_NAME: Final = "not-started-text"
 
-HEADER_CLASSES: Final = f"bg-{HEADER_NAME} text-{HEADER_TEXT_NAME}"
+HEADER_CLASSES: Final = f"civica-header bg-{HEADER_NAME} text-{HEADER_TEXT_NAME}"
 MUTED_TEXT_CLASS: Final = f"text-{MUTED_NAME}"
 _PAGE_CLASSES: Final = f"bg-{PAGE_NAME} text-{INK_NAME}"
 
@@ -63,10 +63,26 @@ _CUSTOM_COLORS: Final[dict[str, str]] = {
     NOT_STARTED_TEXT_NAME: NOT_STARTED_TEXT,
 }
 
+# The one size lever: body text as a percent of the browser default (16px). Our sizes are in rem, so they all follow it.
+BASE_TEXT_PERCENT: Final = 87.5
+
+# Base text size and the slim header, shared by every page. Quasar's caption is 0.75rem, too small at this base.
+_SHARED_CSS: Final = f"""
+html {{ font-size: {BASE_TEXT_PERCENT}%; }}
+body {{ font-size: 1rem; }}
+.q-field__native, .q-field__input {{ font-size: 1rem; }}
+.text-caption {{ font-size: 0.85rem; }}
+.civica-header {{ padding: 0.5rem 1rem; min-height: 0; font-size: 1.1rem; font-weight: 500; }}
+.civica-header .q-btn {{ font-size: 1.05rem; font-weight: 700; padding: 0.25rem 0.6rem; }}
+.civica-header .q-btn:not(.q-btn--flat) {{ border-radius: 6px; padding: 0.25rem 1.05rem; }}
+.civica-header .q-btn .q-icon {{ font-size: 1.6rem; }}
+"""
+
 
 def apply_theme() -> None:
-    """Set the app-wide Quasar colors once."""
+    """Set the app-wide Quasar colors and shared text sizes once."""
     app.colors(primary=PRIMARY, **_CUSTOM_COLORS)
+    ui.add_css(_SHARED_CSS, shared=True)
 
 
 def apply_page_background() -> None:
