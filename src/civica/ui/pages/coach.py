@@ -11,7 +11,6 @@ from langgraph.types import StateSnapshot
 from nicegui import run, ui
 
 from civica.domain.user import UserId
-from civica.graph.answers import answer_message
 from civica.graph.graph import GraphInput, InputKind
 from civica.graph.planner import read_learner_state
 from civica.ui.deps import AppDeps
@@ -30,8 +29,8 @@ from civica.ui.turns import ActiveTurn, TurnAlreadyRunning, TurnStatus, coach_co
 
 logger = logging.getLogger(__name__)
 
-# Called with a question's id, the chosen option index, and the question's 1-indexed `number`.
-OnAnswer = Callable[[str, int, int], None]
+# Called with a question's id and the chosen option index.
+OnAnswer = Callable[[str, int], None]
 
 # Decoration while a turn runs, not real progress: one generic word that names no tool, step, or outside source.
 SPINNER_VERBS: Final = (
@@ -205,7 +204,7 @@ def _draw_answer_result(item: QuizItemView, answer: AnswerView) -> None:
         ui.label(item.explanation)
 
 
-def _draw_question(number: int, item: QuizItemView, answer: AnswerView | None, on_answer: OnAnswer) -> None:
+def _draw_question(item: QuizItemView, answer: AnswerView | None, on_answer: OnAnswer) -> None:
     """One question: lettered radio and a submit button. Once answered it is locked and shows its result."""
     labels = {index: f"{letter}. {option}" for index, (letter, option) in enumerate(zip(ascii_uppercase, item.options))}
     radio = ui.radio(labels, value=answer.chosen_index if answer is not None else None).props(_RADIO_PROPS)
@@ -220,7 +219,7 @@ def _draw_question(number: int, item: QuizItemView, answer: AnswerView | None, o
 
     def submit_choice() -> None:
         if radio.value is not None:
-            on_answer(item.question_id, radio.value, number)
+            on_answer(item.question_id, radio.value)
 
     submit.on_click(submit_choice)
 
@@ -234,7 +233,7 @@ def _draw_quiz_card(items: tuple[QuizItemView, ...], answers: Mapping[str, Answe
         for number, item in enumerate(items, start=1):
             ui.separator()
             ui.label(f"{number}. {item.text}").classes("text-weight-medium")
-            _draw_question(number, item, answers.get(item.question_id), on_answer)
+            _draw_question(item, answers.get(item.question_id), on_answer)
 
 
 def _draw_quiz(view: TurnView, on_answer: OnAnswer) -> None:
@@ -367,13 +366,12 @@ class _CoachPage:
         if self._start(graph_input, via) and via == _VIA_TYPED:
             self._prompt.set_value("")
 
-    def _submit_answer(self, question_id: str, chosen_index: int, number: int) -> None:
+    def _submit_answer(self, question_id: str, chosen_index: int) -> None:
         """Start an answer turn for one quiz question."""
         if self._followed is not None:
             return
         graph_input: GraphInput = {
             "kind": InputKind.ANSWER,
-            "learner_message": answer_message(number),
             "question_id": question_id,
             "chosen_index": chosen_index,
         }
