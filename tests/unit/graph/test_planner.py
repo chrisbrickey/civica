@@ -1,7 +1,7 @@
 """Unit tests for civica.graph.planner outside the loop: read_learner_state and the step bound.
 
-The loop itself runs as a graph and is tested in test_planner_graph.py. Memory is an in-memory
-store. No network, no database.
+The loop itself runs as a graph and is tested in the test_planner_*.py files beside this one.
+Memory is an in-memory store. No network, no database.
 """
 
 from civica.domain.themes import SYSTEME_INSTITUTIONNEL_ET_POLITIQUE
@@ -19,7 +19,7 @@ from tests.support.users import USER_ID
 
 SUMMARY = "sample-session-summary"
 
-# The longest scripted turn in test_planner_graph.py: three model replies, the last a final message.
+# The longest scripted turn in the planner graph tests: three model replies, the last a final message.
 LONGEST_SCRIPTED_TURN = 3
 
 
