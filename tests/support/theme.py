@@ -93,3 +93,12 @@ def page_background(user: User) -> str | None:
                 return found
     match = _BODY_BACKGROUND_RULE.search(shipped_css(user))
     return match.group(1).lower() if match else None
+
+
+def declared_rem(user: User, selector: str, prop: str) -> float | None:
+    """The last rem value the page's CSS declares for a property in a rule for this exact selector."""
+    selector_pattern = r"\s+".join(re.escape(part) for part in selector.lower().split())
+    rule = re.compile(rf"(?:^|[{{}},])\s*{selector_pattern}\s*(?:,[^{{]*)?\{{[^}}]*?{re.escape(prop)}\s*:\s*([\d.]+)rem")
+    # add_css ships its CSS as a JSON string, so line breaks arrive as a literal backslash-n.
+    found = rule.findall(shipped_css(user).replace("\\n", "\n"))
+    return float(found[-1]) if found else None
