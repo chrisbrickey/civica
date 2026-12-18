@@ -46,6 +46,17 @@ class ContentChunk(BaseModel):  # type: ignore[explicit-any]
     similarity: float
 
 
+# Passages read by section were never scored against a query, so they carry this placeholder, not a measured score.
+_UNSCORED_SIMILARITY = 1.0
+
+
+def as_unscored(chunks: Sequence[Chunk | ContentChunk]) -> list[ContentChunk]:
+    """Wrap plain chunks as ContentChunks with a placeholder similarity; scored ones pass through."""
+    return [
+        c if isinstance(c, ContentChunk) else ContentChunk(chunk=c, similarity=_UNSCORED_SIMILARITY) for c in chunks
+    ]
+
+
 class SearchFn(Protocol):
     """Shape of `search` as callers consume it, so an injected retriever can be typed.
 

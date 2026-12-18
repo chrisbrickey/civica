@@ -63,6 +63,8 @@ def _written_by(calls: list[ToolCall], name: PlannerTool) -> str:
 
 
 def _lesson_grounding(lesson: Explanation) -> tuple[str, ...]:
+    if not lesson.scored:
+        return (f"chunks read from picked section: {len(lesson.context_chunks)}",)
     # Similarities stay in retrieval order, unsorted, so the developer sees what retrieval returned.
     similarities = ", ".join(f"{item.similarity:.2f}" for item in lesson.context_chunks)
     return (

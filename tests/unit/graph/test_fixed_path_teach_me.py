@@ -81,6 +81,14 @@ class TestTeachMe:
         assert lesson_chunks(state["lesson"]) == fakes.section_reader([section])[section]
         assert fakes.retriever.calls == []
 
+    def test_lesson_read_from_a_picked_section_is_marked_unscored(self, planner_fakes: PlannerFakes) -> None:
+        """Nothing was searched, so the lesson carries no similarity scores to report."""
+        fakes = fixed_fakes(planner_fakes, lesson_or_check())
+
+        state = press(fixed_graph(fakes), InputKind.TEACH_ME)
+
+        assert state["lesson"].scored is False
+
     def test_lesson_passages_are_capped_at_the_retrieval_limit(self, planner_fakes: PlannerFakes) -> None:
         fakes = fixed_fakes(planner_fakes, lesson_or_check(), chunks_per_section=OVERSIZED_SECTION_CHUNKS)
         (section,) = expected_picks(fakes, 1)

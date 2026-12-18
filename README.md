@@ -34,7 +34,7 @@ To run on your local machine, see [Dev Guide](docs/DEVELOPMENT.md) for setup ins
 
 - Ask for a lesson or a quiz in your own words. Ask follow-up questions. These engage the autonomous planner.
 - Lessons will include a comprehensive check question to measure your retention.
-- Alternatively, click the **Teach me** and **Quiz me** buttons for faster generation. These trigger fixed paths that retrieve content from sections you have not yet been show, then from your weakest sections.
+- Alternatively, click the **Teach me** and **Quiz me** buttons for faster generation. These trigger fixed paths that retrieve content from sections not yet displayed to you, then from your weakest sections.
 - Submitting an answer to a quiz or comprehension check updates your mastery by theme. A wrong answer displays the correct option and its explanation.
 
 **3. Monitor progress**

@@ -4,15 +4,17 @@ Explanations are in English and retain the French vocabulary the exam uses.
 """
 
 import logging
+from collections.abc import Sequence
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel, ConfigDict
 
+from civica.domain.chunk import Chunk
 from civica.domain.themes import Theme
 from civica.explanation.prompts import DEFAULT_WORD_LIMITS, EXPLANATION_PROMPTS, WordLimits
 from civica.llm.client import EXPLANATION_PROFILE, get_chat_model
-from civica.retrieval.content import ContentChunk, SearchFn, search
+from civica.retrieval.content import ContentChunk, SearchFn, as_unscored, search
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +35,8 @@ class Explanation(BaseModel):  # type: ignore[explicit-any]
 
     text: str
     context_chunks: tuple[ContentChunk, ...]
+    # False when the passages were read from a section, not searched, so no similarity was measured.
+    scored: bool = True
 
 
 def _build_human_message(user_question: str, chunks: list[ContentChunk]) -> HumanMessage:
@@ -71,17 +75,46 @@ def explain(
     if not chunks:
         return Explanation(text=_INSUFFICIENT_MATERIAL_MESSAGE, context_chunks=())
 
+    return _write_lesson(user_question, chunks, chat_client, brief, word_limits, scored=True)
+
+
+def explain_passages(
+    focus: str,
+    theme: Theme,
+    passages: Sequence[Chunk],
+    *,
+    chat_client: BaseChatModel | None = None,
+    brief: bool = False,
+    word_limits: WordLimits = DEFAULT_WORD_LIMITS,
+) -> Explanation:
+    """Write a lesson from exactly these passages, with no search and no similarity floor.
+
+    No passages returns the insufficient-material message without calling the LLM.
+    """
+    chunks = as_unscored(passages)
+    if not chunks:
+        return Explanation(text=_INSUFFICIENT_MATERIAL_MESSAGE, context_chunks=(), scored=False)
+    return _write_lesson(focus, chunks, chat_client, brief, word_limits, scored=False)
+
+
+def _write_lesson(
+    focus: str,
+    chunks: list[ContentChunk],
+    chat_client: BaseChatModel | None,
+    brief: bool,
+    word_limits: WordLimits,
+    *,
+    scored: bool,
+) -> Explanation:
+    """Build the lesson prompt from these chunks and call the model."""
     client = chat_client if chat_client is not None else get_chat_model(EXPLANATION_PROFILE)
     word_limit = word_limits.brief if brief else word_limits.lesson
     messages: list[BaseMessage] = [
         SystemMessage(content=EXPLANATION_PROMPTS.system(word_limit=word_limit)),
-        _build_human_message(user_question, chunks),
+        _build_human_message(focus, chunks),
     ]
     response = client.invoke(messages)
     if EXPLANATION_PROFILE.was_truncated(response):
-        logger.warning(
-            "Explanation for %r hit the generation token cap and may end mid-sentence.",
-            user_question,
-        )
+        logger.warning("Explanation for %r hit the generation token cap and may end mid-sentence.", focus)
 
-    return Explanation(text=response.text, context_chunks=tuple(chunks))
+    return Explanation(text=response.text, context_chunks=tuple(chunks), scored=scored)

@@ -1,4 +1,4 @@
-# DEPRECATED Project Plan A: Civica MVP
+# DEPRECATED Project Spec A: Civica MVP
 
 ## Context
 
