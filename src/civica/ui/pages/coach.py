@@ -138,13 +138,13 @@ _LESSON_CSS: Final = _THEME_CSS + """
 .civica-source-passage {
   white-space: pre-line; background: rgba(255, 255, 255, 0.45); border-radius: 4px; padding: 8px 10px; margin: 2px 0 6px;
 }
-/* Developer mode */
+/* Developer mode. Panel sizes are in rem to follow the base text size; monospace reads large, so it sits below body size. */
 .civica-dev-row { width: 100%; flex-wrap: wrap; align-items: flex-start; gap: 12px; }
 .civica-dev-panel {
-  font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.4; gap: 2px;
-  flex: 1 1 22rem; min-width: 0; max-width: 100%; padding: 8px 10px; border: 1px solid rgba(128, 128, 128, 0.5); border-radius: 4px;
+  font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.85rem; line-height: 1.4; gap: 0.15rem;
+  flex: 1 1 22rem; min-width: 0; max-width: 100%; padding: 0.55rem 0.7rem; border: 1px solid rgba(128, 128, 128, 0.5); border-radius: 4px;
 }
-.civica-dev-panel .civica-dev-value { overflow-wrap: anywhere; padding-left: 12px; }
+.civica-dev-panel .civica-dev-value { overflow-wrap: anywhere; padding-left: 0.85rem; }
 """
 
 

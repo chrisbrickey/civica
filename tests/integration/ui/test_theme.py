@@ -46,6 +46,9 @@ _OLD_BUBBLE: Final = "#81c784"
 _LEARNER_TEXT_SELECTOR: Final = ".q-message-text--sent .q-message-text-content"
 _LESSON_BODY_REM: Final = 1.0
 _PROMPT_TEXT_REM: Final = 1.1
+_DEV_PANEL_SELECTOR: Final = ".civica-dev-panel"
+# Small enough to stay secondary to the lesson, large enough to read.
+_SMALLEST_DEV_PANEL_REM: Final = 0.8
 # Below Quasar's default button size, but large enough to stay an easy tap target on a phone.
 _SMALL_BUTTON_SIZES: Final = frozenset({"sm"})
 _SMALLEST_TAPPABLE_REM: Final = 0.85
@@ -134,6 +137,14 @@ async def test_the_learners_message_text_is_close_to_the_lesson_body_size(signed
     size = declared_rem(signed_in_user, _LEARNER_TEXT_SELECTOR, "font-size")
     assert size is not None, "the page sets no rem font size for the learner's message text"
     assert _LESSON_BODY_REM <= size <= _PROMPT_TEXT_REM, f"learner text is {size}rem"
+
+
+async def test_the_dev_panel_text_follows_the_base_size_and_stays_below_the_lesson_body(signed_in_user: User) -> None:
+    await signed_in_user.should_see(marker=PROMPT_INPUT_MARKER)
+
+    size = declared_rem(signed_in_user, _DEV_PANEL_SELECTOR, "font-size")
+    assert size is not None, "the dev panel sets no rem font size, so it ignores the base text size"
+    assert _SMALLEST_DEV_PANEL_REM <= size < _LESSON_BODY_REM, f"dev panel text is {size}rem"
 
 
 def _is_small_but_tappable(size: object) -> bool:
