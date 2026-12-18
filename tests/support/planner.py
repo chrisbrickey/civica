@@ -47,6 +47,7 @@ SAMPLE_QUESTION_ID = "sample-question-id-001"
 DEFAULT_THEME = DROITS_ET_DEVOIRS
 MISTAKE = MistakeEpisode(theme=DEFAULT_THEME, question_id=SAMPLE_QUESTION_ID)
 PLANNER_FAILURE_TEXT = "sample-planner-failure"
+CONTENT_FAILURE_TEXT = "sample-content-failure"
 # Seeds the section picker's random source, so picks are reproducible.
 PICKER_SEED = 42
 
@@ -173,18 +174,57 @@ def _is_quiz_call(messages: list[BaseMessage]) -> bool:
 
 
 class LessonOrQuizModel(FakeChatModelBase):
-    """Fake content model: `quiz_reply` for quiz calls, `lesson` for every other call."""
+    """Fake content model: `quiz_reply` for quiz calls, `lesson` for every other call, whatever the call order.
+
+    `fail_lessons` or `fail_quizzes` makes that kind of call raise instead.
+    """
 
     lesson: str
     quiz_reply: str
+    fail_lessons: bool = False
+    fail_quizzes: bool = False
+
+    def lesson_prompts(self) -> list[str]:
+        """The human text of every lesson call, in call order."""
+        return [self.human_text(i) for i, messages in enumerate(self.received) if not _is_quiz_call(messages)]
+
+    def quiz_prompts(self) -> list[str]:
+        """The human text of every quiz call, in call order."""
+        return [self.human_text(i) for i, messages in enumerate(self.received) if _is_quiz_call(messages)]
 
     def _reply_for(self, call_index: int) -> AIMessage:
         is_quiz = _is_quiz_call(self.received[call_index])
+        if (is_quiz and self.fail_quizzes) or (not is_quiz and self.fail_lessons):
+            raise RuntimeError(CONTENT_FAILURE_TEXT)
         return AIMessage(content=self.quiz_reply if is_quiz else self.lesson)
 
     @property
     def _llm_type(self) -> str:
         return "sample-lesson-or-quiz-model"
+
+
+class RendezvousModel(LessonOrQuizModel):
+    """LessonOrQuizModel whose calls each wait until `parties` calls are in flight at once.
+
+    Calls made one after the other never meet, so the first one fails at the timeout.
+    """
+
+    parties: int = 2
+
+    _barrier: threading.Barrier = PrivateAttr()
+
+    def model_post_init(self, context: Any) -> None:  # type: ignore[explicit-any]
+        super().model_post_init(context)
+        # Built once up front, so two concurrent first calls share it.
+        self._barrier = threading.Barrier(self.parties, timeout=_HOLD_TIMEOUT_SECONDS)
+
+    def _reply_for(self, call_index: int) -> AIMessage:
+        self._barrier.wait()
+        return super()._reply_for(call_index)
+
+    @property
+    def _llm_type(self) -> str:
+        return "sample-rendezvous-model"
 
 
 class RealLessonFakeQuizModel(FakeChatModelBase):
@@ -257,7 +297,7 @@ class PlannerFakes:
 
     store: InMemoryStore
     retriever: FakeRetriever
-    content_model: FakeChatModel
+    content_model: FakeChatModelBase
     question_store: FakeQuestionStore
     answer_logger: FakeAnswerLogger
     rejection_store: FakeRejectionStore
@@ -270,7 +310,7 @@ class PlannerFakes:
     rng: random.Random
 
 
-def make_planner_fakes(store: InMemoryStore, content_model: FakeChatModel | None = None) -> PlannerFakes:
+def make_planner_fakes(store: InMemoryStore, content_model: FakeChatModelBase | None = None) -> PlannerFakes:
     """Every planner seam faked over `store`; the corpus is the retriever's sections."""
     retriever = FakeRetriever()
     return PlannerFakes(
@@ -306,9 +346,9 @@ def tracked_display_gaps(fakes: PlannerFakes) -> DisplayGaps:
     return display_gaps
 
 
-def with_section_picking(fakes: PlannerFakes, corpus: FakeRetriever) -> PlannerFakes:
-    """Fakes whose quizzes pick sections of `corpus`, tracking what the displayed writer records."""
-    picking = replace(fakes, corpus=corpus, section_reader=FakeSectionReader(corpus))
+def with_section_picking(fakes: PlannerFakes, corpus: FakeRetriever, theme: Theme = DEFAULT_THEME) -> PlannerFakes:
+    """Fakes whose quizzes pick sections of `corpus` on `theme`, tracking what the displayed writer records."""
+    picking = replace(fakes, corpus=corpus, section_reader=FakeSectionReader(corpus, theme))
     return replace(picking, display_gaps=tracked_display_gaps(picking))
 
 

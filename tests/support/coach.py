@@ -8,12 +8,14 @@ from typing import Final
 import pytest
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.store.memory import InMemoryStore
 from nicegui import ElementFilter, ui
 from nicegui.elements.mixins.text_element import TextElement
 from nicegui.testing import User, UserInteraction
 
 from civica.domain.user import UserId
 from civica.graph.graph import build_graph
+from civica.graph.router import suggest_review_theme
 from civica.memory.checkpointer import state_serializer
 from civica.ui.turns import CoachGraph, TurnRunner
 from tests.support.assessment import (
@@ -24,6 +26,7 @@ from tests.support.assessment import (
     make_question,
 )
 from tests.support.logs import LogLine, lines_from
+from tests.support.llm import CONTENT_USAGE, EXPLANATION_TAG
 from tests.support.planner import (
     DEFAULT_THEME,
     GENERATE_QUIZ,
@@ -31,19 +34,22 @@ from tests.support.planner import (
     SUGGEST_THEME,
     TEACH,
     ControlledPlannerModel,
+    LessonOrQuizModel,
     PlannerFakes,
     final_message,
+    make_planner_fakes,
     parallel_tool_calls,
     scoring_deps,
     tool_call,
+    with_section_picking,
 )
+from tests.support.users import USER_ID
 from tests.support.ui import (
     DEV_PANEL_MARKER,
     DEV_ROW_MARKER,
     PROMPT_INPUT_MARKER,
     QUIZ_CHECK_MARKER,
     QUIZ_MARKER,
-    QUIZ_ME_MARKER,
     QUIZ_RESULT_MARKER,
     SUBMIT_MARKER,
 )
@@ -159,6 +165,23 @@ def script_failure(planner_model: ControlledPlannerModel) -> None:
     """A lesson whose second planner call raises."""
     planner_model.script = lesson_script()
     planner_model.fail_at_call = 1
+
+
+def button_fakes() -> PlannerFakes:
+    """Fakes for Teach me and Quiz me turns: the picker reads the fake corpus, content calls are answered by kind.
+
+    Lessons read LESSON_TEXT; quizzes and checks read the questions a quiz-only turn's first call would.
+    """
+    store = InMemoryStore()
+    content_model = LessonOrQuizModel(
+        lesson=LESSON_TEXT,
+        quiz_reply=default_generation_reply(QUIZ_ONLY_CALL),
+        tags=[EXPLANATION_TAG],
+        usage=CONTENT_USAGE,
+    )
+    fakes = make_planner_fakes(store, content_model)
+    # Any learner with no records is suggested the same theme, so the picked sections are read on it.
+    return with_section_picking(fakes, fakes.corpus, suggest_review_theme(USER_ID, store=store))
 
 
 def scoring_graph(fakes: PlannerFakes, planner_model: ControlledPlannerModel) -> CoachGraph:
@@ -369,9 +392,9 @@ def panel_beside(user: User, marker: str) -> ui.element:
 # ---------------------------------------------------------------------------
 
 
-async def finish_quiz_me(user: User, turn_runner: TurnRunner, user_id: UserId, question_count: int = 1) -> None:
-    """Press Quiz me and wait until its questions are on the page and the prompt is open again."""
-    click_marked(user, QUIZ_ME_MARKER)
+async def finish_typed_quiz(user: User, turn_runner: TurnRunner, user_id: UserId, question_count: int = 1) -> None:
+    """Type "Quiz me" so the scripted planner runs, and wait until its questions are shown and the prompt reopens."""
+    submit(user, QUIZ_ME_TEXT)
     wait_for_turn_end(turn_runner, user_id)
     await prompt_is_open(user)
     await see(user, *question_texts(QUIZ_ONLY_CALL, question_count))

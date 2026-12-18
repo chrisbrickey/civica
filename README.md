@@ -32,9 +32,10 @@ To run on your local machine, see [Dev Guide](docs/DEVELOPMENT.md) for setup ins
 
 **2. Learn**
 
-- Ask for a lesson or a quiz in your own words. **Teach me** and **Quiz me** buttons are shortcuts for those requests.
-- Quizzes draw first from sections you have not been shown, then from your weakest sections. A comprehension check draws from the lesson it follows.
-- Submitting an answer to a quiz or comprehension check question updates your mastery by theme. A wrong answer displays the correct option and its explanation.
+- Ask for a lesson or a quiz in your own words. Ask follow-up questions. These engage the autonomous planner.
+- Lessons will include a comprehensive check question to measure your retention.
+- Alternatively, click the **Teach me** and **Quiz me** buttons for faster generation. These trigger fixed paths that retrieve content from sections you have not yet been show, then from your weakest sections.
+- Submitting an answer to a quiz or comprehension check updates your mastery by theme. A wrong answer displays the correct option and its explanation.
 
 **3. Monitor progress**
 
@@ -85,11 +86,15 @@ Every turn enters through `route_input` and every path ends at `memory_writer`, 
 ```
 START ─► route_input
            │
-           ├─ message ──────► planner loop (below) ───────────┐
-           │                                                  ▼
-           └─ answer ─► score_answer ─► update_mastery ─► memory_writer ─► END
-                           │                                  ▲
-                           └─ expired or already answered ────┘
+           ├─ teach_me (fast, fixed path) ───────► fixed_finish ────────┐
+           ├─ quiz_me  (fast, fixed path) ───────► fixed_finish ────────┤
+           │                                                            │
+           ├─ message ────────────────────► planner loop (below) ───────┤
+           │                                                            │
+           │                                                            ▼
+           └─ answer ─► score_answer ─► update_mastery ─────────► memory_writer ─► END
+                           │                                            ▲
+                           └─ expired or already answered ──────────────┘
 ```
 
 - `answer` is an input from the learner that demonstrates mastery of some piece of content, for example when the user selects an option for a quiz question.

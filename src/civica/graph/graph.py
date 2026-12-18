@@ -22,6 +22,20 @@ from civica.graph.answers import (
     record_mastery,
     score_choice,
 )
+from civica.graph.fixed_path import (
+    FIXED_FINISH,
+    QUIZ_ME,
+    TEACH_ME_CHECK,
+    TEACH_ME_JOIN,
+    TEACH_ME_LESSON,
+    TEACH_ME_PICK,
+    make_fixed_finish,
+    make_quiz_me,
+    make_teach_me_check,
+    make_teach_me_join,
+    make_teach_me_lesson,
+    make_teach_me_pick,
+)
 from civica.graph.nodes import PlannerContext, build_planner_graph
 from civica.graph.planner import (
     SUMMARY_KEY,
@@ -32,6 +46,7 @@ from civica.graph.planner import (
     default_planner_deps,
 )
 from civica.llm.usage import TurnUsage
+from civica.retrieval.content import ContentChunk
 from civica.memory.checkpointer import get_saver
 from civica.memory.records import SessionSummary
 from civica.memory.writer import put
@@ -58,6 +73,8 @@ class InputKind(StrEnum):
 
     MESSAGE = "message"
     ANSWER = "answer"
+    TEACH_ME = "teach_me"
+    QUIZ_ME = "quiz_me"
 
 
 class GraphInput(TypedDict):
@@ -79,13 +96,21 @@ class GraphState(GraphInput):
     token_usage: TurnUsage | None
     answer_result: AnswerResult | None
     answered: dict[str, AnswerResult]
+    # The picked section's chunks on a Teach me turn; cleared at the end of the turn.
+    passages: list[ContentChunk]
 
 
 class Node(Protocol):
     def __call__(self, state: GraphState, runtime: Runtime[PlannerContext]) -> dict[str, object]: ...
 
 
-_ROUTES: Final[dict[InputKind, str]] = {InputKind.MESSAGE: PLANNER, InputKind.ANSWER: SCORE_ANSWER}
+_ROUTES: Final[dict[InputKind, str]] = {
+    InputKind.MESSAGE: PLANNER,
+    InputKind.ANSWER: SCORE_ANSWER,
+    InputKind.TEACH_ME: TEACH_ME_PICK,
+    InputKind.QUIZ_ME: QUIZ_ME,
+}
+_MESSAGE_KINDS: Final = frozenset({InputKind.MESSAGE, InputKind.TEACH_ME, InputKind.QUIZ_ME})
 
 
 def route_input(state: GraphState) -> str:
@@ -106,7 +131,7 @@ def _recap(state: GraphState) -> str:
         parts.append(f"Quiz of {len(questions)} on {questions[0].theme.slug}.")
     if not parts:
         parts.append("No lesson or quiz.")
-    if state["halt_reason"] != HaltReason.FINAL_MESSAGE:
+    if state["halt_reason"] not in (HaltReason.FINAL_MESSAGE, HaltReason.FIXED_PATH):
         parts.append(f"Turn ended early: {state['halt_reason']}.")
     return " ".join(parts)
 
@@ -147,12 +172,17 @@ def _after_score(state: GraphState) -> str:
     return MEMORY_WRITER if state["answer_result"] is None else UPDATE_MASTERY
 
 
+def _after_pick(state: GraphState) -> list[str]:
+    """Teach me runs the lesson and the check side by side, or ends the turn when nothing was picked."""
+    return [TEACH_ME_LESSON, TEACH_ME_CHECK] if state["passages"] else [FIXED_FINISH]
+
+
 def _make_memory_writer(deps: PlannerDeps) -> Node:
     def memory_writer(state: GraphState, runtime: Runtime[PlannerContext]) -> dict[str, object]:
         """End of turn actions.
 
         Examples: Replaces the session summary with this turn's recap. Saves the turn's token totals."""
-        if InputKind(state["kind"]) is InputKind.MESSAGE:
+        if InputKind(state["kind"]) in _MESSAGE_KINDS:
             summary: str | None = _recap(state)
         else:
             # An answer that was not scored leaves the previous summary in place.
@@ -179,8 +209,20 @@ def build_graph(
     graph.add_node(UPDATE_MASTERY, _make_update_mastery(deps))
     graph.add_node(MEMORY_WRITER, _make_memory_writer(deps))
 
-    graph.add_conditional_edges(START, route_input, [PLANNER, SCORE_ANSWER])
+    graph.add_node(TEACH_ME_PICK, make_teach_me_pick(deps))
+    graph.add_node(TEACH_ME_LESSON, make_teach_me_lesson(deps))
+    graph.add_node(TEACH_ME_CHECK, make_teach_me_check(deps))
+    graph.add_node(TEACH_ME_JOIN, make_teach_me_join(deps))
+    graph.add_node(QUIZ_ME, make_quiz_me(deps))
+    graph.add_node(FIXED_FINISH, make_fixed_finish(deps))
+
+    graph.add_conditional_edges(START, route_input, [PLANNER, SCORE_ANSWER, TEACH_ME_PICK, QUIZ_ME])
     graph.add_edge(PLANNER, MEMORY_WRITER)
+    graph.add_conditional_edges(TEACH_ME_PICK, _after_pick, [TEACH_ME_LESSON, TEACH_ME_CHECK, FIXED_FINISH])
+    graph.add_edge([TEACH_ME_LESSON, TEACH_ME_CHECK], TEACH_ME_JOIN)
+    graph.add_edge(TEACH_ME_JOIN, FIXED_FINISH)
+    graph.add_edge(QUIZ_ME, FIXED_FINISH)
+    graph.add_edge(FIXED_FINISH, MEMORY_WRITER)
     graph.add_conditional_edges(SCORE_ANSWER, _after_score, [UPDATE_MASTERY, MEMORY_WRITER])
     graph.add_edge(UPDATE_MASTERY, MEMORY_WRITER)
     graph.add_edge(MEMORY_WRITER, END)

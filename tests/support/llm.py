@@ -1,5 +1,6 @@
 """Shared base for fake chat models: records every prompt, subclasses supply only the reply."""
 
+import threading
 from abc import abstractmethod
 from collections.abc import Mapping
 from typing import Any, Final
@@ -59,6 +60,8 @@ class FakeChatModelBase(BaseChatModel):  # type: ignore[explicit-any]
     stop_reason: str | None = None
 
     _received: list[list[BaseMessage]] = PrivateAttr(default_factory=list)
+    # Parallel graph branches can call one model at once, so each call claims its index under a lock.
+    _record_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
 
     @property
     def invocation_count(self) -> int:
@@ -100,8 +103,9 @@ class FakeChatModelBase(BaseChatModel):  # type: ignore[explicit-any]
         run_manager: CallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> ChatResult:
-        call_index = len(self._received)
-        self._received.append(list(messages))
+        with self._record_lock:
+            call_index = len(self._received)
+            self._received.append(list(messages))
         reply = self._reply_for(call_index)
         if self.usage is not None:
             reply = reply.model_copy(update={"usage_metadata": self.usage})

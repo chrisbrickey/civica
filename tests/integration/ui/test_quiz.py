@@ -36,13 +36,14 @@ from tests.support.coach import (
     SECOND_REPLY,
     TEACH_ME_TEXT,
     answer_question,
+    button_fakes,
     check_buttons,
     choose_option,
     click_check,
     click_marked,
     coach_lines,
-    finish_quiz_me,
     finish_turn,
+    finish_typed_quiz,
     held_turn_is_shown,
     is_locked,
     labelled,
@@ -93,6 +94,9 @@ _PRACTICE_CHECK = "practice_check"
 _TURNS_LOGGER = "civica.ui.turns"
 _TURN_START = "turn_start"
 _TURN_END = "turn_end"
+_VIA_TYPED = "typed"
+_FIXED_PATH = "fixed_path"
+_BUTTON_QUESTION = question_texts(QUIZ_ONLY_CALL, 1)[0]
 
 
 # ---------------------------------------------------------------------------
@@ -154,7 +158,7 @@ async def _quiz_from_quiz_me(
     user_id: UserId,
 ) -> str:
     script_quiz_only(planner_model)
-    await finish_quiz_me(user, turn_runner, user_id)
+    await finish_typed_quiz(user, turn_runner, user_id)
     return QUIZ_ME_TEXT
 
 
@@ -198,36 +202,13 @@ async def test_quick_action_has_a_tooltip_naming_it(signed_in_user: User, marker
     assert [tooltip.text for tooltip in tooltips] == [text]
 
 
-@pytest.mark.parametrize(
-    ("marker", "text"),
-    [(TEACH_ME_MARKER, TEACH_ME_TEXT), (QUIZ_ME_MARKER, QUIZ_ME_TEXT)],
-    ids=["teach-me", "quiz-me"],
-)
-async def test_quick_action_sends_its_text_as_the_learner_message(
-    signed_in_user: User,
-    planner_model: ControlledPlannerModel,
-    content_model: FakeChatModel,
-    turn_runner: TurnRunner,
-    learner_id: UserId,
-    marker: str,
-    text: str,
-) -> None:
-    script_lesson(planner_model, content_model)
-
-    click_marked(signed_in_user, marker)
-    wait_for_turn_end(turn_runner, learner_id)
-
-    await see(signed_in_user, text, LESSON_TEXT)
-    assert set(planner_model.human_texts()) == {text}
-
-
 async def test_quiz_me_renders_the_questions_with_no_option_selected(
     signed_in_user: User, planner_model: ControlledPlannerModel, turn_runner: TurnRunner, learner_id: UserId
 ) -> None:
     questions = question_texts(QUIZ_ONLY_CALL, _TWO_QUESTIONS)
     script_quiz_only(planner_model, _TWO_QUESTIONS)
 
-    await finish_quiz_me(signed_in_user, turn_runner, learner_id, _TWO_QUESTIONS)
+    await finish_typed_quiz(signed_in_user, turn_runner, learner_id, _TWO_QUESTIONS)
 
     text = quiz_text(signed_in_user)
     for question in questions:
@@ -275,7 +256,7 @@ async def test_submit_is_disabled_until_an_option_is_selected(
     signed_in_user: User, planner_model: ControlledPlannerModel, turn_runner: TurnRunner, learner_id: UserId
 ) -> None:
     script_quiz_only(planner_model)
-    await finish_quiz_me(signed_in_user, turn_runner, learner_id)
+    await finish_typed_quiz(signed_in_user, turn_runner, learner_id)
 
     assert not check_buttons(signed_in_user)[0].enabled
 
@@ -288,7 +269,7 @@ async def test_before_an_answer_the_card_shows_no_explanation_or_verdict(
     signed_in_user: User, planner_model: ControlledPlannerModel, turn_runner: TurnRunner, learner_id: UserId
 ) -> None:
     script_quiz_only(planner_model)
-    await finish_quiz_me(signed_in_user, turn_runner, learner_id)
+    await finish_typed_quiz(signed_in_user, turn_runner, learner_id)
     choose_option(signed_in_user, 0, SAMPLE_CORRECT_INDEX)
 
     text = quiz_text(signed_in_user)
@@ -301,7 +282,7 @@ async def test_reload_before_answering_shows_the_same_questions_unanswered(
     signed_in_user: User, planner_model: ControlledPlannerModel, turn_runner: TurnRunner, learner_id: UserId
 ) -> None:
     script_quiz_only(planner_model)
-    await finish_quiz_me(signed_in_user, turn_runner, learner_id)
+    await finish_typed_quiz(signed_in_user, turn_runner, learner_id)
     choose_option(signed_in_user, 0, _WRONG_INDEX)
 
     await signed_in_user.open("/")
@@ -321,7 +302,7 @@ async def test_a_lesson_after_a_quiz_replaces_the_questions(
     learner_id: UserId,
 ) -> None:
     script_quiz_then_lesson(planner_model, content_model)
-    await finish_quiz_me(signed_in_user, turn_runner, learner_id)
+    await finish_typed_quiz(signed_in_user, turn_runner, learner_id)
 
     submit(signed_in_user, SECOND_PROMPT)
     wait_for_turn_end(turn_runner, learner_id)
@@ -331,26 +312,132 @@ async def test_a_lesson_after_a_quiz_replaces_the_questions(
     await signed_in_user.should_not_see(marker=QUIZ_MARKER)
 
 
-@pytest.mark.parametrize(
-    ("marker", "via"), [(TEACH_ME_MARKER, "teach_me"), (QUIZ_ME_MARKER, "quiz_me")], ids=["teach-me", "quiz-me"]
-)
-async def test_quick_action_logs_one_request_line_naming_it(
+async def test_typed_button_text_runs_the_planner_as_a_message(
     signed_in_user: User,
     planner_model: ControlledPlannerModel,
     content_model: FakeChatModel,
+    coach_graph: CoachGraph,
     turn_runner: TurnRunner,
     learner_id: UserId,
     app_logs: pytest.LogCaptureFixture,
-    marker: str,
-    via: str,
 ) -> None:
     script_lesson(planner_model, content_model)
 
-    click_marked(signed_in_user, marker)
+    submit(signed_in_user, TEACH_ME_TEXT)
     wait_for_turn_end(turn_runner, learner_id)
-    await see(signed_in_user, LESSON_TEXT)
 
-    assert only(coach_lines(app_logs), _TURN_REQUEST) == {"user_id": str(learner_id), "via": via}
+    await see(signed_in_user, LESSON_TEXT)
+    assert set(planner_model.human_texts()) == {TEACH_ME_TEXT}
+    assert coach_graph.get_state(coach_config(learner_id)).values["kind"] == InputKind.MESSAGE
+    assert only(coach_lines(app_logs), _TURN_REQUEST)["via"] == _VIA_TYPED
+
+
+_BUTTONS = [
+    (TEACH_ME_MARKER, TEACH_ME_TEXT, InputKind.TEACH_ME, "teach_me"),
+    (QUIZ_ME_MARKER, QUIZ_ME_TEXT, InputKind.QUIZ_ME, "quiz_me"),
+]
+_BUTTON_IDS = ["teach-me", "quiz-me"]
+
+
+class TestButtonTurns:
+    """Each button starts a turn of its own input kind, which runs the fixed path instead of the planner."""
+
+    @pytest.fixture()
+    def planner_fakes(self) -> PlannerFakes:
+        return button_fakes()
+
+    @pytest.mark.parametrize(("marker", "text", "kind", "via"), _BUTTONS, ids=_BUTTON_IDS)
+    async def test_button_starts_a_turn_with_its_input_kind_and_its_text(
+        self,
+        signed_in_user: User,
+        planner_model: ControlledPlannerModel,
+        coach_graph: CoachGraph,
+        turn_runner: TurnRunner,
+        learner_id: UserId,
+        marker: str,
+        text: str,
+        kind: InputKind,
+        via: str,
+    ) -> None:
+        click_marked(signed_in_user, marker)
+        wait_for_turn_end(turn_runner, learner_id)
+
+        await see(signed_in_user, text, _BUTTON_QUESTION)
+        values = coach_graph.get_state(coach_config(learner_id)).values
+        assert (values["kind"], values["learner_message"]) == (kind, text)
+        assert planner_model.invocation_count == 0
+
+    async def test_teach_me_shows_a_lesson_and_its_check(
+        self, signed_in_user: User, turn_runner: TurnRunner, learner_id: UserId
+    ) -> None:
+        click_marked(signed_in_user, TEACH_ME_MARKER)
+        wait_for_turn_end(turn_runner, learner_id)
+
+        await see(signed_in_user, LESSON_TEXT, _BUTTON_QUESTION)
+
+    @pytest.mark.parametrize(("marker", "text", "kind", "via"), _BUTTONS, ids=_BUTTON_IDS)
+    async def test_button_logs_one_request_line_naming_it(
+        self,
+        signed_in_user: User,
+        turn_runner: TurnRunner,
+        learner_id: UserId,
+        app_logs: pytest.LogCaptureFixture,
+        marker: str,
+        text: str,
+        kind: InputKind,
+        via: str,
+    ) -> None:
+        click_marked(signed_in_user, marker)
+        wait_for_turn_end(turn_runner, learner_id)
+        await see(signed_in_user, _BUTTON_QUESTION)
+
+        assert only(coach_lines(app_logs), _TURN_REQUEST) == {"user_id": str(learner_id), "via": via}
+
+    @pytest.mark.parametrize(("marker", "text", "kind", "via"), _BUTTONS, ids=_BUTTON_IDS)
+    async def test_button_turn_logs_its_start_and_end_with_its_turn_id(
+        self,
+        signed_in_user: User,
+        turn_runner: TurnRunner,
+        learner_id: UserId,
+        app_logs: pytest.LogCaptureFixture,
+        marker: str,
+        text: str,
+        kind: InputKind,
+        via: str,
+    ) -> None:
+        click_marked(signed_in_user, marker)
+        wait_for_turn_end(turn_runner, learner_id)
+
+        lines = lines_from(app_logs.records, _TURNS_LOGGER)
+        start, end = only(lines, _TURN_START), only(lines, _TURN_END)
+        assert start["turn_id"] == end["turn_id"] != UNKNOWN_TURN_ID
+        assert (end["status"], end["halt_reason"]) == ("finished", _FIXED_PATH)
+
+    @pytest.mark.parametrize(("marker", "text", "kind", "via"), _BUTTONS, ids=_BUTTON_IDS)
+    async def test_after_answering_and_reloading_only_the_button_text_and_no_reply_is_shown(
+        self,
+        signed_in_user: User,
+        coach_graph: CoachGraph,
+        turn_runner: TurnRunner,
+        learner_id: UserId,
+        marker: str,
+        text: str,
+        kind: InputKind,
+        via: str,
+    ) -> None:
+        """Scenario: the learner presses a button, answers its first question, then reloads."""
+        click_marked(signed_in_user, marker)
+        wait_for_turn_end(turn_runner, learner_id)
+        await see(signed_in_user, _BUTTON_QUESTION)
+        button_reply = coach_graph.get_state(coach_config(learner_id)).values["reply"]
+        await answer_question(signed_in_user, turn_runner, learner_id, 0, _WRONG_INDEX)
+
+        await signed_in_user.open("/")
+
+        await wait_until(lambda: is_locked(signed_in_user, 0))
+        assert button_reply
+        await signed_in_user.should_not_see(button_reply)
+        assert _learner_bubbles(signed_in_user) == [text]
 
 
 # ---------------------------------------------------------------------------
@@ -369,7 +456,7 @@ class TestAnswering:
         self, signed_in_user: User, planner_model: ControlledPlannerModel, turn_runner: TurnRunner, learner_id: UserId
     ) -> None:
         script_quiz_only(planner_model)
-        await finish_quiz_me(signed_in_user, turn_runner, learner_id)
+        await finish_typed_quiz(signed_in_user, turn_runner, learner_id)
 
         assert PRACTICE_LABEL not in quiz_text(signed_in_user)
 
@@ -383,7 +470,7 @@ class TestAnswering:
         learner_id: UserId,
     ) -> None:
         script_quiz_only(planner_model)
-        await finish_quiz_me(signed_in_user, turn_runner, learner_id)
+        await finish_typed_quiz(signed_in_user, turn_runner, learner_id)
         question = _saved_question(coach_graph, learner_id)
         planner_calls = planner_model.invocation_count
 
@@ -403,7 +490,7 @@ class TestAnswering:
         learner_id: UserId,
     ) -> None:
         script_quiz_only(planner_model)
-        await finish_quiz_me(signed_in_user, turn_runner, learner_id)
+        await finish_typed_quiz(signed_in_user, turn_runner, learner_id)
 
         await answer_question(signed_in_user, turn_runner, learner_id, 0, SAMPLE_CORRECT_INDEX)
 
@@ -420,7 +507,7 @@ class TestAnswering:
         learner_id: UserId,
     ) -> None:
         script_quiz_only(planner_model)
-        await finish_quiz_me(signed_in_user, turn_runner, learner_id)
+        await finish_typed_quiz(signed_in_user, turn_runner, learner_id)
         content_calls = content_model.invocation_count
 
         await answer_question(signed_in_user, turn_runner, learner_id, 0, _WRONG_INDEX)
@@ -442,7 +529,7 @@ class TestAnswering:
         learner_id: UserId,
     ) -> None:
         script_quiz_only(planner_model, _TWO_QUESTIONS)
-        await finish_quiz_me(signed_in_user, turn_runner, learner_id, _TWO_QUESTIONS)
+        await finish_typed_quiz(signed_in_user, turn_runner, learner_id, _TWO_QUESTIONS)
 
         await answer_question(signed_in_user, turn_runner, learner_id, 0, SAMPLE_CORRECT_INDEX)
 
@@ -465,7 +552,7 @@ class TestAnswering:
         learner_id: UserId,
     ) -> None:
         script_quiz_only(planner_model)
-        await finish_quiz_me(signed_in_user, turn_runner, learner_id)
+        await finish_typed_quiz(signed_in_user, turn_runner, learner_id)
         await answer_question(signed_in_user, turn_runner, learner_id, 0, _WRONG_INDEX)
 
         await signed_in_user.open("/")
@@ -487,7 +574,7 @@ class TestAnswering:
     ) -> None:
         script_quiz_only(planner_model)
         planner_model.script = (*planner_model.script, final_message(SECOND_REPLY))
-        await finish_quiz_me(signed_in_user, turn_runner, learner_id)
+        await finish_typed_quiz(signed_in_user, turn_runner, learner_id)
         # Another tab moves on; this page still shows the old question.
         coach_graph.invoke(
             {"kind": InputKind.MESSAGE, "learner_message": SECOND_PROMPT},
@@ -537,7 +624,7 @@ class TestAnswering:
         app_logs: pytest.LogCaptureFixture,
     ) -> None:
         script_quiz_only(planner_model)
-        await finish_quiz_me(signed_in_user, turn_runner, learner_id)
+        await finish_typed_quiz(signed_in_user, turn_runner, learner_id)
 
         await answer_question(signed_in_user, turn_runner, learner_id, 0, _WRONG_INDEX)
 
@@ -559,7 +646,7 @@ class TestAnswering:
         choice: int,
     ) -> None:
         script_quiz_only(planner_model)
-        await finish_quiz_me(signed_in_user, turn_runner, learner_id)
+        await finish_typed_quiz(signed_in_user, turn_runner, learner_id)
         question = _saved_question(coach_graph, learner_id)
 
         await answer_question(signed_in_user, turn_runner, learner_id, 0, choice)
@@ -582,7 +669,7 @@ class TestAnswering:
     ) -> None:
         # Extends the lesson turn's no-learner-text test in test_lessons.py to quizzes and answers.
         script_quiz_only(planner_model, _TWO_QUESTIONS)
-        await finish_quiz_me(signed_in_user, turn_runner, learner_id, _TWO_QUESTIONS)
+        await finish_typed_quiz(signed_in_user, turn_runner, learner_id, _TWO_QUESTIONS)
         await answer_question(signed_in_user, turn_runner, learner_id, 0, SAMPLE_CORRECT_INDEX)
         await answer_question(signed_in_user, turn_runner, learner_id, 1, _WRONG_INDEX)
         await signed_in_user.open("/")
@@ -634,9 +721,9 @@ class TestLearnerMessageWhileAnswering:
     async def test_after_answering_and_reloading_the_learner_bubble_shows_the_message_that_started_the_turn(
         self, signed_in_user: User, planner_model: ControlledPlannerModel, turn_runner: TurnRunner, learner_id: UserId
     ) -> None:
-        """Scenario: the learner presses Quiz me, answers, then reloads."""
+        """Scenario: the learner types Quiz me, answers, then reloads."""
         script_quiz_only(planner_model)
-        await finish_quiz_me(signed_in_user, turn_runner, learner_id)
+        await finish_typed_quiz(signed_in_user, turn_runner, learner_id)
         await answer_question(signed_in_user, turn_runner, learner_id, 0, _WRONG_INDEX)
 
         await signed_in_user.open("/")

@@ -30,7 +30,6 @@ from civica.assessment.store import (
     RejectionStore,
 )
 from civica.domain.chunk import Chunk
-from civica.domain.question import Question
 from civica.domain.source_ref import SourceRef
 from civica.domain.themes import EXAM_QUESTION_COUNTS, Theme, ThemeSlug
 from civica.domain.user import UserId
@@ -54,6 +53,7 @@ from civica.progress.quiz_log import log_answer, theme_answers
 from civica.reflection.displayed import (
     DisplayedWriter,
     DisplayGaps,
+    DisplayReport,
     PostgresDisplayedWriter,
     get_display_gaps,
 )
@@ -205,9 +205,12 @@ def _format_quiz(quiz: Quiz) -> str:
     return "\n".join(lines)
 
 
-def teach_theme(deps: PlannerDeps, theme: Theme, focus: str, brief: bool = False) -> Explanation:
-    """Explain a focus; an ungrounded lesson is logged as a retrieval gap."""
-    if deps.retriever is None:
+def teach_theme(
+    deps: PlannerDeps, theme: Theme, focus: str, brief: bool = False, retriever: SearchFn | None = None
+) -> Explanation:
+    """Explain a focus; an ungrounded lesson is logged as a retrieval gap. `retriever` overrides the deps one."""
+    chosen = retriever or deps.retriever
+    if chosen is None:
         lesson = explain(
             focus, theme, chat_client=deps.content_model, brief=brief, word_limits=deps.word_limits
         )
@@ -215,7 +218,7 @@ def teach_theme(deps: PlannerDeps, theme: Theme, focus: str, brief: bool = False
         lesson = explain(
             focus,
             theme,
-            retriever=deps.retriever,
+            retriever=chosen,
             chat_client=deps.content_model,
             brief=brief,
             word_limits=deps.word_limits,
@@ -258,11 +261,25 @@ class _SectionPlan:
     picked_weakest: int = 0
 
 
-def _picked_plan(deps: PlannerDeps, user_id: UserId, theme: Theme, n: int) -> _SectionPlan:
-    """One group per section the picker chose, read by section; a search plan if nothing was picked or found."""
+@dataclass(frozen=True)
+class PickedSections:
+    """What the section picker chose for a theme, with the display report it chose from."""
+
+    report: DisplayReport
+    refs: list[SourceRef]
+
+
+def pick_theme_sections(deps: PlannerDeps, user_id: UserId, theme: Theme, n: int) -> PickedSections:
+    """Up to n sections for the learner on a theme: undisplayed ones first, then the weakest."""
     report = deps.display_gaps(user_id, theme)
     credit = section_credit(deps.theme_answers(user_id, theme), deps.theme_sections(theme))
-    picked = pick_sections(report, credit, n, deps.rng)
+    return PickedSections(report, pick_sections(report, credit, n, deps.rng))
+
+
+def _picked_plan(deps: PlannerDeps, user_id: UserId, theme: Theme, n: int) -> _SectionPlan:
+    """One group per section the picker chose, read by section; a search plan if nothing was picked or found."""
+    picks = pick_theme_sections(deps, user_id, theme, n)
+    report, picked = picks.report, picks.refs
     read = deps.section_reader(picked)
     found = [ref for ref in picked if read.get(ref)]
     if not found:
@@ -303,6 +320,54 @@ def _make_quiz(
         question_store=deps.question_store, answer_logger=deps.answer_logger,
         critic=deps.critic, rejection_store=deps.rejection_store, exclude_stems=exclude,
     )
+
+
+def make_check(
+    deps: PlannerDeps, user_id: UserId, theme: Theme, passages: Sequence[ContentChunk], exclude: frozenset[str]
+) -> Quiz:
+    """A one-question check written from exactly these passages."""
+    return _make_quiz(deps, user_id, theme, 1, _SectionPlan(QuizPath.LESSON, [passages]), exclude)
+
+
+@dataclass(frozen=True)
+class QuizOutcome:
+    """A section-aware quiz attempt: the quiz if one was made, and the text the planner tool reports."""
+
+    quiz: Quiz | None
+    text: str
+
+
+def generate_section_quiz(
+    deps: PlannerDeps,
+    user_id: UserId,
+    theme: Theme,
+    n: int,
+    *,
+    lesson: Explanation | None,
+    previous: PreviousExchange | None,
+    turn_id: object,
+) -> QuizOutcome:
+    """Plan sections for a quiz and generate it; a failure is reported in the text, not raised."""
+    plan = _plan_sections(deps, user_id, theme, n, lesson, previous.quiz_sources if previous else ())
+    exclude = frozenset(previous.quiz_stems) if previous else frozenset()
+    quiz: Quiz | None = None
+    try:
+        quiz = _make_quiz(deps, user_id, theme, n, plan, exclude)
+    except InsufficientMaterialError as error:
+        for query in error.queries:
+            deps.trace.record_gap(RetrievalGap(theme=error.theme, query=query))
+        text = f"No quiz could be generated: {error}"
+    except QuestionGenerationError as error:
+        text = f"No quiz could be generated: {error}"
+    else:
+        text = _format_quiz(quiz)
+    shown = list(quiz.questions) if quiz is not None else []
+    logger.info(
+        "quiz_sections user_id=%s turn_id=%s path=%s sections=%d picked_gaps=%d picked_weakest=%d questions=%d",
+        user_id, turn_id, plan.path.value, len({s for q in shown for s in q.sources}),
+        plan.picked_gaps, plan.picked_weakest, len(shown),
+    )
+    return QuizOutcome(quiz, text)
 
 
 # Args schemas by tool name. Pydantic builds each once per process, since signatures do not vary with deps.
@@ -354,34 +419,18 @@ def build_planner_tools(deps: PlannerDeps) -> list[BaseTool]:
         theme: ThemeSlug, n: int, runtime: ToolRuntime[PlannerContext]
     ) -> Command[Any]:
         """Generate n multiple-choice questions for a theme slug."""
-        update: dict[str, object] = {}
         user_id, parsed = runtime.context.user_id, Theme.from_slug(theme)
         # The graph state is a mapping; the lesson and previous exchange of this turn steer the quiz.
         state = cast("Mapping[str, object]", runtime.state)
         previous = cast("PreviousExchange | None", state.get("previous_exchange"))
         lesson = cast("Explanation | None", state.get("lesson"))
-        plan = _plan_sections(deps, user_id, parsed, n, lesson, previous.quiz_sources if previous else ())
-        exclude = frozenset(previous.quiz_stems) if previous else frozenset()
-        shown: list[Question] = []
-        try:
-            quiz = _make_quiz(deps, user_id, parsed, n, plan, exclude)
-        except InsufficientMaterialError as error:
-            for query in error.queries:
-                deps.trace.record_gap(RetrievalGap(theme=error.theme, query=query))
-            output = f"No quiz could be generated: {error}"
-        except QuestionGenerationError as error:
-            output = f"No quiz could be generated: {error}"
-        else:
-            output = _format_quiz(quiz)
-            shown = list(quiz.questions)
-            update["quiz_questions"] = shown
-            update["quiz_grounding"] = quiz.grounding
-        logger.info(
-            "quiz_sections user_id=%s turn_id=%s path=%s sections=%d picked_gaps=%d picked_weakest=%d questions=%d",
-            user_id, state.get("turn_id"), plan.path.value, len({s for q in shown for s in q.sources}),
-            plan.picked_gaps, plan.picked_weakest, len(shown),
+        outcome = generate_section_quiz(
+            deps, user_id, parsed, n, lesson=lesson, previous=previous, turn_id=state.get("turn_id")
         )
-        update["messages"] = [ToolMessage(content=output, tool_call_id=runtime.tool_call_id)]
+        update: dict[str, object] = {"messages": [ToolMessage(content=outcome.text, tool_call_id=runtime.tool_call_id)]}
+        if outcome.quiz is not None:
+            update["quiz_questions"] = list(outcome.quiz.questions)
+            update["quiz_grounding"] = outcome.quiz.grounding
         return Command(update=update)
 
     def record_outcome(

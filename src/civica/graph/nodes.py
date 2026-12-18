@@ -5,7 +5,7 @@ Nodes only orchestrate. Business logic lives in explanation, assessment, and mem
 
 import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Annotated, Any, Final, Protocol, TypedDict, TypeVar, cast
 
 from langchain_core.messages import (
@@ -96,10 +96,29 @@ def _thread_id(config: RunnableConfig) -> str:
     return str(config["configurable"]["thread_id"])
 
 
-def _node_thread_id(runtime: NodeRuntime) -> str:
+def node_thread_id(runtime: NodeRuntime) -> str:
     thread_id = runtime.execution_info.thread_id if runtime.execution_info else None
     assert thread_id is not None, "the planner graph needs a checkpointer and a thread_id"
     return thread_id
+
+
+def trace_step(
+    deps: PlannerDeps,
+    runtime: NodeRuntime,
+    turn_id: str,
+    step_index: int,
+    *,
+    call: ToolCall | None = None,
+    halt_reason: HaltReason | None = None,
+) -> None:
+    """Write one planner_trace row for a turn."""
+
+    deps.trace.record_step(TraceStep(
+        user_id=runtime.context.user_id, thread_id=node_thread_id(runtime),
+        turn_id=uuid.UUID(turn_id), step_index=step_index,
+        tool_name=call.name if call else None, tool_args=call.args if call else None,
+        halt_reason=halt_reason, prompt_version=PLANNER_PROMPTS.version,
+    ))
 
 
 def _step(
@@ -108,17 +127,10 @@ def _step(
     runtime: NodeRuntime,
     step_index: int,
     *,
-    call: ToolCall | None = None,
     halt_reason: HaltReason | None = None,
 ) -> None:
     """Write one planner_trace row for this turn."""
-
-    deps.trace.record_step(TraceStep(
-        user_id=runtime.context.user_id, thread_id=_node_thread_id(runtime),
-        turn_id=uuid.UUID(state["turn_id"]), step_index=step_index,
-        tool_name=call.name if call else None, tool_args=call.args if call else None,
-        halt_reason=halt_reason, prompt_version=PLANNER_PROMPTS.version,
-    ))
+    trace_step(deps, runtime, state["turn_id"], step_index, halt_reason=halt_reason)
 
 
 def _last_ai(state: PlannerState) -> AIMessage:
@@ -142,44 +154,59 @@ def start_turn(state: PlannerState) -> dict[str, object]:
 
 
 def _displayed_rows(
-    state: PlannerState, user_id: UserId, thread_id: str
+    turn_id: uuid.UUID, lesson: Explanation | None, questions: Sequence[Question], user_id: UserId, thread_id: str
 ) -> list[DisplayedRow]:
     """One row per distinct section a grounded lesson cited, and one per source of each shown question."""
-    turn_id = uuid.UUID(state["turn_id"])
 
     def row(kind: DisplayKind, question_id: str | None, source: SourceRef) -> DisplayedRow:
         return DisplayedRow(user_id, thread_id, turn_id, kind, question_id, source)
 
-    lesson = state["lesson"]
     cited = dict.fromkeys(
         SourceRef(page_slug=c.chunk.page_slug, section_id=c.chunk.section_id)
         for c in (lesson.context_chunks if lesson is not None else ())
     )
     return [
         *(row(DisplayKind.LESSON, None, source) for source in cited),
-        *(row(DisplayKind.QUESTION, q.question_id, s) for q in state["quiz_questions"] for s in q.sources),
+        *(row(DisplayKind.QUESTION, q.question_id, s) for q in questions for s in q.sources),
     ]
+
+
+def finish_update(
+    deps: PlannerDeps,
+    runtime: NodeRuntime,
+    *,
+    turn_id: str,
+    learner_message: str,
+    reply: str,
+    lesson: Explanation | None,
+    questions: Sequence[Question],
+) -> dict[str, object]:
+    """Record what was shown, and return the turn as the previous exchange for the next one."""
+
+    rows = _displayed_rows(uuid.UUID(turn_id), lesson, questions, runtime.context.user_id, node_thread_id(runtime))
+    if rows:
+        deps.displayed_writer.record(rows)
+    lessons = sum(row.kind is DisplayKind.LESSON for row in rows)
+    logger.info(
+        "displayed_recorded user_id=%s turn_id=%s lessons=%d questions=%d",
+        runtime.context.user_id, turn_id, lessons, len(rows) - lessons,
+    )
+    excerpt = lesson.text[:LESSON_EXCERPT_LIMIT] if lesson is not None else None
+    # On a fallback the reply is the lesson itself, so keep only the excerpt.
+    kept_reply = "" if lesson is not None and reply == lesson.text else reply
+    stems = tuple(q.text for q in questions)
+    sources = tuple(dict.fromkeys(s for q in questions for s in q.sources))
+    return {"previous_exchange": PreviousExchange(learner_message, kept_reply, excerpt, stems, sources)}
 
 
 def _make_finish_turn(deps: PlannerDeps) -> Node:
     def finish_turn(state: PlannerState, runtime: NodeRuntime) -> dict[str, object]:
         """Record what was shown, and save this turn as the previous exchange for the next one."""
 
-        rows = _displayed_rows(state, runtime.context.user_id, _node_thread_id(runtime))
-        if rows:
-            deps.displayed_writer.record(rows)
-        lessons = sum(row.kind is DisplayKind.LESSON for row in rows)
-        logger.info(
-            "displayed_recorded user_id=%s turn_id=%s lessons=%d questions=%d",
-            runtime.context.user_id, state["turn_id"], lessons, len(rows) - lessons,
+        return finish_update(
+            deps, runtime, turn_id=state["turn_id"], learner_message=state["learner_message"],
+            reply=state["reply"], lesson=state["lesson"], questions=state["quiz_questions"],
         )
-        lesson = state["lesson"]
-        excerpt = lesson.text[:LESSON_EXCERPT_LIMIT] if lesson is not None else None
-        # On a fallback the reply is the lesson itself, so keep only the excerpt.
-        reply = "" if lesson is not None and state["reply"] == lesson.text else state["reply"]
-        stems = tuple(q.text for q in state["quiz_questions"])
-        sources = tuple(dict.fromkeys(s for q in state["quiz_questions"] for s in q.sources))
-        return {"previous_exchange": PreviousExchange(state["learner_message"], reply, excerpt, stems, sources)}
 
     return finish_turn
 
