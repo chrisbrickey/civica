@@ -65,8 +65,8 @@ _UNKNOWN_ERROR: Final = "unknown"
 _COMPACT_PROPS: Final = "dense dense-toggle switch-toggle-side expand-icon=chevron_right expanded-icon=expand_more"
 # A dense radio's circle is half its size, so 2rem gives a circle about one line of text tall.
 _RADIO_PROPS: Final = "dense size=2rem"
-# Quasar's default button is taller than the prompt text beside it.
-_SEND_PROPS: Final = "dense"
+# Dense and a bit smaller than default so it lines up with the prompt field, yet still easy to tap.
+_SEND_PROPS: Final = "dense size=0.9rem"
 # Lesson width plus room for the learner's bubble to sit offset to the right, as in a chat app.
 _COLUMN_CLASSES: Final = "w-full mx-auto max-w-[60rem]"
 # Developer mode drops the cap so each panel fits beside its response.
@@ -97,7 +97,7 @@ _LESSON_CSS: Final = _THEME_CSS + """
 .q-message-text:before { display: none; }
 .q-message-text--received { padding: var(--civica-bubble-padding); }
 .q-message-text--sent { padding: 0.5rem var(--civica-bubble-padding); }
-.q-message-text--sent .q-message-text-content { font-size: 1.25rem; }
+.q-message-text--sent .q-message-text-content { font-size: 1.05rem; }
 /* The lesson bubble and the welcome card share one outer width; the bubble's padding sits inside it. */
 .civica-panel { width: var(--civica-panel-width); }
 /* On narrow screens the quick actions show only their icon; the tooltip names them. Quasar's .block is !important, so collapse the label instead of hiding it. */

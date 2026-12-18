@@ -12,6 +12,7 @@ from tests.support.theme import (
     brand_colors,
     button_fill,
     button_text_color,
+    declared_rem,
     header,
     page_background,
     shipped_css,
@@ -24,6 +25,7 @@ from tests.support.ui import (
     MASTERY_PATH,
     PROMPT_INPUT_MARKER,
     QUIZ_ME_MARKER,
+    SUBMIT_MARKER,
     TEACH_ME_MARKER,
 )
 
@@ -40,6 +42,14 @@ _LEARNER_BUBBLE: Final = "#dfe5ef"
 _QUIZ_OUTLINE: Final = "#7f9fd4"
 _BUBBLE_TEXT: Final = "#14213d"
 _OLD_BUBBLE: Final = "#81c784"
+
+_LEARNER_TEXT_SELECTOR: Final = ".q-message-text--sent .q-message-text-content"
+_LESSON_BODY_REM: Final = 1.0
+_PROMPT_TEXT_REM: Final = 1.1
+# Below Quasar's default button size, but large enough to stay an easy tap target on a phone.
+_SMALL_BUTTON_SIZES: Final = frozenset({"sm"})
+_SMALLEST_TAPPABLE_REM: Final = 0.85
+_DEFAULT_BUTTON_REM: Final = 1.0
 
 _SIGNED_IN_PATHS: Final = (HOME_PATH, MASTERY_PATH)
 _SIGNED_OUT_PATHS: Final = (LOGIN_PATH, REGISTER_PATH)
@@ -116,6 +126,31 @@ async def test_the_coach_page_drops_the_old_green_bubble(signed_in_user: User) -
     await signed_in_user.should_see(marker=PROMPT_INPUT_MARKER)
 
     assert _OLD_BUBBLE not in shipped_css(signed_in_user)
+
+
+async def test_the_learners_message_text_is_close_to_the_lesson_body_size(signed_in_user: User) -> None:
+    await signed_in_user.should_see(marker=PROMPT_INPUT_MARKER)
+
+    size = declared_rem(signed_in_user, _LEARNER_TEXT_SELECTOR, "font-size")
+    assert size is not None, "the page sets no rem font size for the learner's message text"
+    assert _LESSON_BODY_REM <= size <= _PROMPT_TEXT_REM, f"learner text is {size}rem"
+
+
+def _is_small_but_tappable(size: object) -> bool:
+    if size in _SMALL_BUTTON_SIZES:
+        return True
+    if isinstance(size, str) and size.endswith("rem"):
+        return _SMALLEST_TAPPABLE_REM <= float(size.removesuffix("rem")) < _DEFAULT_BUTTON_REM
+    return False
+
+
+async def test_the_send_button_is_dense_and_slightly_smaller_but_still_tappable(signed_in_user: User) -> None:
+    await signed_in_user.should_see(marker=SUBMIT_MARKER)
+
+    button = the(signed_in_user, SUBMIT_MARKER)
+    assert button.props.get("dense") is True, "the send button should stay dense"
+    size = button.props.get("size")
+    assert _is_small_but_tappable(size), f"send button size is {size!r}"
 
 
 # ---------------------------------------------------------------------------
