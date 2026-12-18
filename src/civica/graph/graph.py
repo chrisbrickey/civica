@@ -12,6 +12,7 @@ from langgraph.runtime import Runtime
 
 from civica.assessment.grounding import QuizGrounding
 from civica.domain.question import Question
+from civica.domain.chunk import Chunk
 from civica.explanation.engine import Explanation
 from civica.graph.answers import (
     ALREADY_ANSWERED_REPLY,
@@ -46,7 +47,6 @@ from civica.graph.planner import (
     default_planner_deps,
 )
 from civica.llm.usage import TurnUsage
-from civica.retrieval.content import ContentChunk
 from civica.memory.checkpointer import get_saver
 from civica.memory.records import SessionSummary
 from civica.memory.writer import put
@@ -97,7 +97,7 @@ class GraphState(GraphInput):
     answer_result: AnswerResult | None
     answered: dict[str, AnswerResult]
     # The picked section's chunks on a Teach me turn; cleared at the end of the turn.
-    passages: list[ContentChunk]
+    passages: list[Chunk]
 
 
 class Node(Protocol):

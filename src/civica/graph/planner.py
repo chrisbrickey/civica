@@ -58,7 +58,7 @@ from civica.reflection.displayed import (
     get_display_gaps,
 )
 from civica.reflection.section_picker import pick_sections
-from civica.retrieval.content import ContentChunk, SearchFn, SectionReader, read_sections, search
+from civica.retrieval.content import ContentChunk, SearchFn, SectionReader, as_unscored, read_sections, search
 from civica.retrieval.sections import OBJECTIVE_SECTION_IDS, ThemeSections, theme_sections
 
 logger = logging.getLogger(__name__)
@@ -205,20 +205,15 @@ def _format_quiz(quiz: Quiz) -> str:
     return "\n".join(lines)
 
 
-def teach_theme(
-    deps: PlannerDeps, theme: Theme, focus: str, brief: bool = False, retriever: SearchFn | None = None
-) -> Explanation:
-    """Explain a focus; an ungrounded lesson is logged as a retrieval gap. `retriever` overrides the deps one."""
-    chosen = retriever or deps.retriever
-    if chosen is None:
-        lesson = explain(
-            focus, theme, chat_client=deps.content_model, brief=brief, word_limits=deps.word_limits
-        )
+def teach_theme(deps: PlannerDeps, theme: Theme, focus: str, brief: bool = False) -> Explanation:
+    """Explain a focus; an ungrounded lesson is logged as a retrieval gap."""
+    if deps.retriever is None:
+        lesson = explain(focus, theme, chat_client=deps.content_model, brief=brief, word_limits=deps.word_limits)
     else:
         lesson = explain(
             focus,
             theme,
-            retriever=chosen,
+            retriever=deps.retriever,
             chat_client=deps.content_model,
             brief=brief,
             word_limits=deps.word_limits,
@@ -323,10 +318,10 @@ def _make_quiz(
 
 
 def make_check(
-    deps: PlannerDeps, user_id: UserId, theme: Theme, passages: Sequence[ContentChunk], exclude: frozenset[str]
+    deps: PlannerDeps, user_id: UserId, theme: Theme, passages: Sequence[Chunk], exclude: frozenset[str]
 ) -> Quiz:
     """A one-question check written from exactly these passages."""
-    return _make_quiz(deps, user_id, theme, 1, _SectionPlan(QuizPath.LESSON, [passages]), exclude)
+    return _make_quiz(deps, user_id, theme, 1, _SectionPlan(QuizPath.LESSON, [as_unscored(passages)]), exclude)
 
 
 @dataclass(frozen=True)

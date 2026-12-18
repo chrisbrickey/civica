@@ -9,7 +9,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 
 from civica.domain.chunk import Chunk
 from civica.domain.themes import PRINCIPES_ET_VALEURS_DE_LA_REPUBLIQUE, Theme
-from civica.explanation.engine import MINIMUM_SIMILARITY, Explanation, explain
+from civica.explanation.engine import MINIMUM_SIMILARITY, Explanation, explain, explain_passages
 from civica.explanation.prompts import WordLimits
 from civica.retrieval.content import ContentChunk
 from tests.support.llm import FakeChatModelBase
@@ -136,6 +136,12 @@ def sample_chunks() -> list[ContentChunk]:
         _make_content_chunk(_SAMPLE_PASSAGE_ONE, "sample-page-one"),
         _make_content_chunk(_SAMPLE_PASSAGE_TWO, "sample-page-two"),
     ]
+
+
+@pytest.fixture()
+def sample_passages(sample_chunks: list[ContentChunk]) -> list[Chunk]:
+    """Plain chunks, as a section read returns them."""
+    return [content.chunk for content in sample_chunks]
 
 
 @pytest.fixture()
@@ -453,3 +459,82 @@ class TestSimilarityFloor:
         assert _INSUFFICIENT_MATERIAL_SUBSTRING in result.text
         assert result.context_chunks == ()
         assert chat_client.invocation_count == 0
+
+
+class TestExplainPassages:
+    """explain_passages() writes a lesson from exactly the given passages, with no search and no floor."""
+
+    def test_prompt_contains_every_given_passage_and_the_focus(
+        self, sample_passages: list[Chunk], chat_client: _FakeChatModel
+    ) -> None:
+        explain_passages(_SAMPLE_QUESTION, _SAMPLE_THEME, sample_passages, chat_client=chat_client)
+
+        human_text = str(_human_message(chat_client.received[0]).content)
+        assert _SAMPLE_PASSAGE_ONE in human_text
+        assert _SAMPLE_PASSAGE_TWO in human_text
+        assert _SAMPLE_QUESTION in human_text
+
+    def test_returns_an_unscored_lesson_grounded_in_exactly_the_given_passages(
+        self, sample_passages: list[Chunk], chat_client: _FakeChatModel
+    ) -> None:
+        result = explain_passages(_SAMPLE_QUESTION, _SAMPLE_THEME, sample_passages, chat_client=chat_client)
+
+        assert isinstance(result, Explanation)
+        assert result.text == _SAMPLE_RESPONSE_TEXT
+        assert result.scored is False
+        assert [content.chunk for content in result.context_chunks] == sample_passages
+
+    def test_a_passage_that_search_would_drop_below_the_floor_is_still_used(
+        self, below_floor_chunk: ContentChunk, chat_client: _FakeChatModel
+    ) -> None:
+        passage = below_floor_chunk.chunk
+
+        result = explain_passages(_SAMPLE_QUESTION, _SAMPLE_THEME, [passage], chat_client=chat_client)
+
+        assert _BELOW_FLOOR_PASSAGE in _concatenated_text(chat_client.received[0])
+        assert [content.chunk for content in result.context_chunks] == [passage]
+
+    def test_uses_the_same_system_contracts_and_word_limits_as_explain(
+        self, sample_passages: list[Chunk], chat_client: _FakeChatModel
+    ) -> None:
+        explain_passages(_SAMPLE_QUESTION, _SAMPLE_THEME, sample_passages, chat_client=chat_client)
+        explain_passages(
+            _SAMPLE_QUESTION, _SAMPLE_THEME, sample_passages, chat_client=chat_client,
+            brief=True, word_limits=_INJECTED_WORD_LIMITS,
+        )
+
+        lesson_text = str(_system_message(chat_client.received[0]).content)
+        brief_text = str(_system_message(chat_client.received[1]).content)
+        for contract in (_GROUNDING_CONTRACT, _ENGLISH_CONTRACT, _LESSON_WORD_RULE):
+            assert contract in lesson_text
+        assert _INJECTED_BRIEF_RULE in brief_text
+        assert _SAMPLE_QUESTION not in lesson_text
+
+    def test_no_passages_returns_insufficient_material_without_calling_model(
+        self, chat_client: _FakeChatModel
+    ) -> None:
+        result = explain_passages(_SAMPLE_QUESTION, _SAMPLE_THEME, [], chat_client=chat_client)
+
+        assert _INSUFFICIENT_MATERIAL_SUBSTRING in result.text
+        assert result.context_chunks == ()
+        assert result.scored is False
+        assert chat_client.invocation_count == 0
+
+
+class TestExplanationScored:
+    """A searched lesson is scored; an Explanation saved before the field existed loads as scored."""
+
+    def test_explain_returns_a_scored_lesson(
+        self, retriever: _FakeRetriever, chat_client: _FakeChatModel
+    ) -> None:
+        result = explain(_SAMPLE_QUESTION, _SAMPLE_THEME, retriever=retriever, chat_client=chat_client)
+
+        assert result.scored is True
+
+    def test_explanation_data_without_the_field_loads_as_scored(self, sample_chunks: list[ContentChunk]) -> None:
+        saved = {"text": _SAMPLE_RESPONSE_TEXT, "context_chunks": [c.model_dump() for c in sample_chunks]}
+
+        loaded = Explanation.model_validate(saved)
+
+        assert loaded.scored is True
+        assert loaded.context_chunks == tuple(sample_chunks)

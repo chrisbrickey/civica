@@ -229,6 +229,19 @@ class TestFixedPathCodePath:
         assert TEACH_ME_LESSON in _code_path(panel_beside(signed_in_user, LESSON_MARKER))
         assert TEACH_ME_CHECK in _code_path(panel_beside(signed_in_user, QUIZ_MARKER))
 
+    async def test_teach_me_lesson_panel_shows_the_chunks_read_and_no_similarities(
+        self, signed_in_user: User, planner_fakes: PlannerFakes, turn_runner: TurnRunner, learner_id: UserId
+    ) -> None:
+        """Section-read passages were never scored against a query, as with section-picked quizzes."""
+        await _press(signed_in_user, turn_runner, learner_id, TEACH_ME_MARKER)
+        await see(signed_in_user, LESSON_TEXT)
+
+        text = panel_text(panel_beside(signed_in_user, LESSON_MARKER))
+        read = min(planner_fakes.corpus.chunks_per_section, RETRIEVAL_K)
+        assert f"chunks read from picked section: {read}" in text
+        for scored_line in ("chunks retrieved:", "similarities:", "minimum allowed:"):
+            assert scored_line not in text
+
     async def test_quiz_me_panel_names_the_quiz_me_node(
         self, signed_in_user: User, turn_runner: TurnRunner, learner_id: UserId
     ) -> None:

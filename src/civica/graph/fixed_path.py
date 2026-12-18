@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING, Final, Protocol
 from langgraph.runtime import Runtime
 
 from civica.domain.source_ref import SourceRef
-from civica.domain.themes import Theme
-from civica.explanation.engine import RETRIEVAL_K
+from civica.domain.chunk import Chunk
+from civica.explanation.engine import RETRIEVAL_K, explain_passages
 from civica.graph.nodes import PlannerContext, finish_update, trace_step
 from civica.graph.planner import (
     HaltReason,
@@ -18,11 +18,9 @@ from civica.graph.planner import (
     generate_section_quiz,
     make_check,
     pick_theme_sections,
-    teach_theme,
 )
 from civica.graph.router import suggest_review_theme
 from civica.graph.trace import RetrievalGap
-from civica.retrieval.content import ContentChunk, SearchFn
 
 if TYPE_CHECKING:
     from civica.graph.graph import GraphState
@@ -66,8 +64,8 @@ def _open_turn() -> dict[str, object]:
     return {"turn_id": str(uuid.uuid4()), **_TURN_RESET}
 
 
-def _section_text(passages: list[ContentChunk]) -> str:
-    first = passages[0].chunk
+def _section_text(passages: list[Chunk]) -> str:
+    first = passages[0]
     return f"{first.page_slug}/{first.section_id}"
 
 
@@ -79,15 +77,6 @@ def _end_turn(
     return {"tool_calls": calls, "reply": reply, "halt_reason": HaltReason.FIXED_PATH, "passages": []}
 
 
-def _passages_retriever(passages: list[ContentChunk]) -> SearchFn:
-    """A retriever that returns exactly these passages, whatever the query."""
-
-    def retrieve(query: str, theme: Theme | None) -> list[ContentChunk]:
-        return passages
-
-    return retrieve
-
-
 def make_teach_me_pick(deps: PlannerDeps) -> FixedNode:
     def teach_me_pick(state: "GraphState", runtime: Runtime[PlannerContext]) -> dict[str, object]:
         """Open the turn, pick the review theme and one section, and read its passages."""
@@ -97,10 +86,7 @@ def make_teach_me_pick(deps: PlannerDeps) -> FixedNode:
         theme = suggest_review_theme(user_id, store=deps.store)
         picked = pick_theme_sections(deps, user_id, theme, 1).refs
         ref: SourceRef | None = picked[0] if picked else None
-        passages = [
-            ContentChunk(chunk=chunk, similarity=1.0)
-            for chunk in (deps.section_reader([ref]).get(ref, []) if ref else [])[:RETRIEVAL_K]
-        ]
+        passages = (deps.section_reader([ref]).get(ref, []) if ref else [])[:RETRIEVAL_K]
         section = f"{ref.page_slug}/{ref.section_id}" if ref else None
         call = ToolCall(TEACH_ME_PICK, {"theme": theme.slug, "section": section})
         trace_step(deps, runtime, turn_id, _PICK_STEP, call=call)
@@ -112,18 +98,20 @@ def make_teach_me_pick(deps: PlannerDeps) -> FixedNode:
     return teach_me_pick
 
 
-def _branch_call(name: str, passages: list[ContentChunk]) -> ToolCall:
-    return ToolCall(name, {"theme": passages[0].chunk.theme.slug, "section": _section_text(passages)})
+def _branch_call(name: str, passages: list[Chunk]) -> ToolCall:
+    return ToolCall(name, {"theme": passages[0].theme.slug, "section": _section_text(passages)})
 
 
 def make_teach_me_lesson(deps: PlannerDeps) -> FixedNode:
     def teach_me_lesson(state: "GraphState", runtime: Runtime[PlannerContext]) -> dict[str, object]:
         """Write the lesson from the picked passages. A failure leaves no lesson."""
         passages = state["passages"]
-        theme = passages[0].chunk.theme
+        theme = passages[0].theme
         trace_step(deps, runtime, state["turn_id"], _LESSON_STEP, call=_branch_call(TEACH_ME_LESSON, passages))
         try:
-            lesson = teach_theme(deps, theme, theme.display_name_fr, retriever=_passages_retriever(passages))
+            lesson = explain_passages(
+                theme.display_name_fr, theme, passages, chat_client=deps.content_model, word_limits=deps.word_limits
+            )
         except Exception:
             logger.exception("teach_me_lesson failed turn_id=%s", state["turn_id"])
             return {"lesson": None}
@@ -136,7 +124,7 @@ def make_teach_me_check(deps: PlannerDeps) -> FixedNode:
     def teach_me_check(state: "GraphState", runtime: Runtime[PlannerContext]) -> dict[str, object]:
         """Write a one-question check from the same passages. A failure leaves no questions."""
         passages = state["passages"]
-        theme = passages[0].chunk.theme
+        theme = passages[0].theme
         trace_step(deps, runtime, state["turn_id"], _CHECK_STEP, call=_branch_call(TEACH_ME_CHECK, passages))
         previous: PreviousExchange | None = state.get("previous_exchange")
         exclude = frozenset(previous.quiz_stems) if previous else frozenset()

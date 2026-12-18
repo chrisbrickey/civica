@@ -40,7 +40,7 @@ from civica.domain.themes import (
 from civica.domain.user import UserId
 from civica.llm.client import QUIZ_PROFILE, get_chat_model
 from civica.progress.quiz_log import log_answer
-from civica.retrieval.content import ContentChunk, SearchFn, search
+from civica.retrieval.content import ContentChunk, SearchFn, as_unscored, search
 from civica.retrieval.sections import OBJECTIVE_SECTION_IDS
 
 __all__ = [
@@ -418,11 +418,7 @@ def generate_quiz_from_groups(
     """
     services = _collaborators(chat_client, critic, rejection_store)
     store = question_store if question_store is not None else PostgresQuestionStore()
-    # Passages read by section have no similarity to a query, so a plain Chunk gets a placeholder.
-    content_groups = [
-        [c if isinstance(c, ContentChunk) else ContentChunk(chunk=c, similarity=1.0) for c in group]
-        for group in groups
-    ]
+    content_groups = [as_unscored(group) for group in groups]
     themed = _generate_from_groups(
         theme, content_groups, _kinds(len(content_groups), 0), services, exclude_stems
     )

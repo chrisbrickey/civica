@@ -1,4 +1,4 @@
-# Project Plan B: Civica MVP
+# Project Spec B: Civica MVP
 
 ## Context
 
@@ -6,7 +6,7 @@ Civica is a memory-aware learning coach for the French naturalization written ci
 This plan covers the MVP: a single web app that offers a coach conversation (lessons and quizzes chosen by an autonomous planner) and a mock exam mode, backed by generative AI for questions/responses, embeddings for content retrieval, and data store for the official corpus and agent memory. 
 It also includes autonomous agent flow and a system for self-improvement.
 
-See `docs/mvp-overview.md` for initial scope. `Project Plan B` diverges from `Project Plan A` only after the planner graph refactor step, but also includes an additional inserted Session Management and Minimal UI step.
+See `docs/planning/mvp-overview.md` for initial scope. `Project Spec B` diverges from `Project Spec A` only after the planner graph refactor step, but also includes an additional inserted Session Management and Minimal UI step.
 
 ## Terminology
 
@@ -1949,6 +1949,7 @@ After the user shares the logs, the agent verifies with read-only queries on the
     - Part B: Each **Teach me** branch catches and logs its own error. A failed lesson drops the check; a failed check keeps the lesson.
     - Part B: Fixed-path `planner_trace` rows use the node name as `tool_name` (`teach_me_pick`, `teach_me_lesson`, `teach_me_check`, `quiz_me`), then a terminal row with `halt_reason=fixed_path`.
     - Part B: Both buttons end in a `fixed_finish` node that records displayed sections and saves the previous exchange. A new `passages` state field required adding `Chunk` and `ContentChunk` to the checkpointer's allowed types.
+    - Part B: Teach me writes its lesson from the picked section's chunks with no search (`explain_passages`), so the lesson is marked unscored and the developer panel shows the chunk count instead of placeholder similarities, as section-picked quizzes do.
 
 ---
 
