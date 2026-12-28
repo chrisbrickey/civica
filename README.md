@@ -80,7 +80,9 @@ Click the **Mastery** chart icon to display your progress against each theme.
 
 
 ### Learner Graph
+See [Graph Internals](docs/DEVELOPMENT.md#graph-internals) in the Dev Guide for node-by-node details.
 
+#### Turn Types
 Every turn enters through `route_input` and every path ends at `memory_writer`, which persists a summary of the turn. 
 
 ```
@@ -104,25 +106,24 @@ START ─► route_input
 
 _*Decision against using LangGraph's `interrupt` convention for redirects during a quiz or knowledge check: In civica, user responses to questions result in a new turn tagged `answer`, rather than resuming a LangGraph `interrupt`. This is an intentional decision to ensure that learners are free to skip a question and move on. A new turn handles such a learner redirect like any other turn and always finishes at `memory_writer` with persistence and logging. LangGraph's `interrupt`, which encapsulates both a question and an answer in a single turn, pauses waiting for a learner's response. If we used it here and the learner chose to redirect after being asked a question, that would leave a turn unfinished (no persistence)._
 
-### Planner Loop
-
-`start_turn` clears the previous turn's messages and step count.
-`planner_model` makes one model call and `planner_tools` runs the tools it asked for. The two repeat until the model sends a final message. 
-A fallback lesson will be served if `MAX_PLANNER_STEPS` is exceeded or if there is a write outside the planner's allowlist.
+#### Planner Loop
 
 ```
-                           ┌─────────────────┐   tool call    ┌───────────────┐
- enter ─► start_turn ─────►│  planner_model  ├───────────────►│ planner_tools │
-                           │                 │◄───────────────┤               │
-                           └───┬─────────┬───┘    result      └───────┬───────┘
-                               │         │ MAX_PLANNER_STEPS          │ forbidden write
-                 final message │         ▼                            ▼
-                               │    ┌─────────────────────────────────────┐
-                               │    │           fallback_lesson           │
-                               │    └──────────────────┬──────────────────┘
-                               ▼                       ▼
-                             exit                    exit
+                          ┌─────────────────┐   tool calls   ┌───────────────┐
+ enter ─► start_turn ────►│  planner_model  ├───────────────►│ planner_tools │
+                          │                 │◄───────────────┤               │
+                          └──┬───────────┬──┘    results     └───────┬───────┘
+                             │           │ MAX_PLANNER_STEPS         │ forbidden write
+               final message │           ▼                           ▼
+                             │     ┌─────────────────────────────────────┐
+                             │     │           fallback_lesson           │
+                             │     └──────────────────┬──────────────────┘
+                             ▼                        ▼
+                       ┌─────────────────────────────────────┐
+                       │             finish_turn             │──► exit
+                       └─────────────────────────────────────┘
 ```
+
 The planner loop is built from `LangGraph` nodes rather than custom Python to ensure:
 - Progress is checkpointed after every tool step so that a crash can resume mid-turn.
 - Each step can be streamed to the UI as it happens.

@@ -2,7 +2,8 @@
 
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from dataclasses import replace
 from string import ascii_uppercase
 
 import pytest
@@ -29,6 +30,8 @@ from tests.support.coach import (
     SECOND_PROMPT,
     TURN_RETRIES,
     UNFINISHED_TEXT,
+    button_fakes,
+    click_marked,
     click_submit,
     coach_lines,
     labelled,
@@ -56,7 +59,7 @@ from tests.support.coach import (
     type_prompt,
     wait_for_turn_end,
 )
-from tests.support.logs import LogLine, events, lines_from, only
+from tests.support.logs import UNKNOWN_TURN_ID, LogLine, events, lines_from, only
 from tests.support.planner import (
     DEFAULT_THEME,
     GENERATE_QUIZ,
@@ -64,6 +67,7 @@ from tests.support.planner import (
     READ_STATE,
     TEACH,
     ControlledPlannerModel,
+    HeldSectionReader,
     PlannerFakes,
 )
 from tests.support.ui import (
@@ -74,6 +78,7 @@ from tests.support.ui import (
     QUIZ_HOOK_MARKER,
     QUIZ_MARKER,
     SPINNER_VERB_MARKER,
+    TEACH_ME_MARKER,
 )
 
 # ---------------------------------------------------------------------------
@@ -94,6 +99,7 @@ _TURN_REJECTED = "turn_rejected"
 _TURN_START = "turn_start"
 _TURN_END = "turn_end"
 _VIA_TYPED = "typed"
+_FIXED_PATH = "fixed_path"
 _ALREADY_RUNNING_REASON = "already_running"
 
 # Distinctive, so a scan of the logs cannot match anything else by accident.
@@ -848,3 +854,44 @@ async def test_a_turn_logs_no_learner_message_lesson_text_or_passage(
     passages = [passage.chunk.text for passage in planner_fakes.retriever.chunks(DEFAULT_THEME)]
     for learner_text in (_SCANNED_LEARNER_MESSAGE, LESSON_TEXT, *passages):
         assert learner_text not in app_logs.text
+
+
+class TestTeachMeTurnStart:
+    """A Teach me turn logs its start, with its turn id, before it reads its section."""
+
+    @pytest.fixture()
+    def planner_fakes(self) -> PlannerFakes:
+        fakes = button_fakes()
+        reader = fakes.section_reader
+        return replace(fakes, section_reader=HeldSectionReader(reader.corpus, reader.theme))
+
+    @pytest.fixture()
+    def held_section_reader(self, planner_fakes: PlannerFakes) -> Generator[HeldSectionReader, None, None]:
+        reader = planner_fakes.section_reader
+        assert isinstance(reader, HeldSectionReader)
+        yield reader
+        reader.release()
+
+    async def test_turn_start_is_logged_while_the_section_read_is_held_and_the_turn_then_finishes(
+        self,
+        signed_in_user: User,
+        held_section_reader: HeldSectionReader,
+        turn_runner: TurnRunner,
+        learner_id: UserId,
+        app_logs: pytest.LogCaptureFixture,
+    ) -> None:
+        click_marked(signed_in_user, TEACH_ME_MARKER)
+        held_section_reader.wait_until_held()
+
+        started = events(_turn_lines(app_logs))
+        assert _TURN_START in started, f"no {_TURN_START} line while the section read is held, only {started}"
+        held_start = only(_turn_lines(app_logs), _TURN_START)
+
+        held_section_reader.release()
+        await _see_lesson(signed_in_user, turn_runner, learner_id)
+
+        lines = _turn_lines(app_logs)
+        end = only(lines, _TURN_END)
+        assert only(lines, _TURN_START) == held_start
+        assert held_start["turn_id"] == end["turn_id"] != UNKNOWN_TURN_ID
+        assert (end["status"], end["halt_reason"]) == ("finished", _FIXED_PATH)

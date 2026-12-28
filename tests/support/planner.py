@@ -137,6 +137,28 @@ class FakePlannerModel(FakeChatModelBase):
         return "sample-fake-planner-model"
 
 
+class CallHold:
+    """Pauses one call until the test releases it, so a turn can be observed in flight."""
+
+    def __init__(self, caller: str) -> None:
+        self._caller = caller
+        self._held = threading.Event()
+        self._released = threading.Event()
+
+    def pause(self) -> None:
+        """Called by the model inside the held call: signal it is held, then wait for release."""
+        self._held.set()
+        assert self._released.wait(_HOLD_TIMEOUT_SECONDS), f"the held {self._caller} call was never released"
+
+    def wait_until_held(self) -> None:
+        """Block until the turn reaches the held call."""
+        assert self._held.wait(_HOLD_TIMEOUT_SECONDS), f"the {self._caller} never reached its held call"
+
+    def release(self) -> None:
+        """Let the held call continue."""
+        self._released.set()
+
+
 class ControlledPlannerModel(FakePlannerModel):
     """FakePlannerModel a test can hold or break at one call, to observe a turn in flight.
 
@@ -146,21 +168,19 @@ class ControlledPlannerModel(FakePlannerModel):
     hold_at_call: int | None = None
     fail_at_call: int | None = None
 
-    _held: threading.Event = PrivateAttr(default_factory=threading.Event)
-    _released: threading.Event = PrivateAttr(default_factory=threading.Event)
+    _hold: CallHold = PrivateAttr(default_factory=lambda: CallHold("planner"))
 
     def wait_until_held(self) -> None:
         """Block until the turn reaches the held call."""
-        assert self._held.wait(_HOLD_TIMEOUT_SECONDS), "the planner never reached its held call"
+        self._hold.wait_until_held()
 
     def release(self) -> None:
         """Let the held call continue."""
-        self._released.set()
+        self._hold.release()
 
     def _reply_for(self, call_index: int) -> AIMessage:
         if call_index == self.hold_at_call:
-            self._held.set()
-            assert self._released.wait(_HOLD_TIMEOUT_SECONDS), "the held planner call was never released"
+            self._hold.pause()
         if call_index == self.fail_at_call:
             raise RuntimeError(PLANNER_FAILURE_TEXT)
         return super()._reply_for(call_index)
@@ -227,6 +247,29 @@ class RendezvousModel(LessonOrQuizModel):
         return "sample-rendezvous-model"
 
 
+class HeldLessonOrQuizModel(LessonOrQuizModel):
+    """LessonOrQuizModel whose first call waits until the test releases it."""
+
+    _hold: CallHold = PrivateAttr(default_factory=lambda: CallHold("content model"))
+
+    def wait_until_held(self) -> None:
+        """Block until the turn reaches its first content call."""
+        self._hold.wait_until_held()
+
+    def release(self) -> None:
+        """Let the held call continue."""
+        self._hold.release()
+
+    def _reply_for(self, call_index: int) -> AIMessage:
+        if call_index == 0:
+            self._hold.pause()
+        return super()._reply_for(call_index)
+
+    @property
+    def _llm_type(self) -> str:
+        return "sample-held-lesson-or-quiz-model"
+
+
 class RealLessonFakeQuizModel(FakeChatModelBase):
     """Content model that sends lesson calls to `lesson_model` and answers quiz calls with `quiz_reply`."""
 
@@ -289,6 +332,29 @@ class FakeSectionReader:
             if ref in sections:
                 by_section.setdefault(ref, []).append(content.chunk)
         return {ref: sorted(chunks, key=lambda c: c.chunk_index) for ref, chunks in by_section.items()}
+
+
+class HeldSectionReader(FakeSectionReader):
+    """FakeSectionReader whose first read waits until the test releases it."""
+
+    def __init__(self, corpus: FakeRetriever, theme: Theme = DEFAULT_THEME) -> None:
+        super().__init__(corpus, theme)
+        self._hold = CallHold("section reader")
+        self._reads = 0
+
+    def wait_until_held(self) -> None:
+        """Block until the turn reaches its first section read."""
+        self._hold.wait_until_held()
+
+    def release(self) -> None:
+        """Let the held read continue."""
+        self._hold.release()
+
+    def __call__(self, sections: Sequence[SourceRef]) -> dict[SourceRef, list[Chunk]]:
+        self._reads += 1
+        if self._reads == 1:
+            self._hold.pause()
+        return super().__call__(sections)
 
 
 @dataclass(frozen=True)

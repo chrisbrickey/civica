@@ -26,15 +26,19 @@ from civica.graph.answers import (
 from civica.graph.fixed_path import (
     FIXED_FINISH,
     QUIZ_ME,
+    QUIZ_ME_OPEN,
     TEACH_ME_CHECK,
     TEACH_ME_JOIN,
     TEACH_ME_LESSON,
+    TEACH_ME_OPEN,
     TEACH_ME_PICK,
     make_fixed_finish,
     make_quiz_me,
+    make_quiz_me_open,
     make_teach_me_check,
     make_teach_me_join,
     make_teach_me_lesson,
+    make_teach_me_open,
     make_teach_me_pick,
 )
 from civica.graph.nodes import PlannerContext, build_planner_graph
@@ -107,8 +111,8 @@ class Node(Protocol):
 _ROUTES: Final[dict[InputKind, str]] = {
     InputKind.MESSAGE: PLANNER,
     InputKind.ANSWER: SCORE_ANSWER,
-    InputKind.TEACH_ME: TEACH_ME_PICK,
-    InputKind.QUIZ_ME: QUIZ_ME,
+    InputKind.TEACH_ME: TEACH_ME_OPEN,
+    InputKind.QUIZ_ME: QUIZ_ME_OPEN,
 }
 _MESSAGE_KINDS: Final = frozenset({InputKind.MESSAGE, InputKind.TEACH_ME, InputKind.QUIZ_ME})
 
@@ -209,18 +213,22 @@ def build_graph(
     graph.add_node(UPDATE_MASTERY, _make_update_mastery(deps))
     graph.add_node(MEMORY_WRITER, _make_memory_writer(deps))
 
+    graph.add_node(TEACH_ME_OPEN, make_teach_me_open(deps))
     graph.add_node(TEACH_ME_PICK, make_teach_me_pick(deps))
     graph.add_node(TEACH_ME_LESSON, make_teach_me_lesson(deps))
     graph.add_node(TEACH_ME_CHECK, make_teach_me_check(deps))
     graph.add_node(TEACH_ME_JOIN, make_teach_me_join(deps))
+    graph.add_node(QUIZ_ME_OPEN, make_quiz_me_open(deps))
     graph.add_node(QUIZ_ME, make_quiz_me(deps))
     graph.add_node(FIXED_FINISH, make_fixed_finish(deps))
 
-    graph.add_conditional_edges(START, route_input, [PLANNER, SCORE_ANSWER, TEACH_ME_PICK, QUIZ_ME])
+    graph.add_conditional_edges(START, route_input, [PLANNER, SCORE_ANSWER, TEACH_ME_OPEN, QUIZ_ME_OPEN])
     graph.add_edge(PLANNER, MEMORY_WRITER)
+    graph.add_edge(TEACH_ME_OPEN, TEACH_ME_PICK)
     graph.add_conditional_edges(TEACH_ME_PICK, _after_pick, [TEACH_ME_LESSON, TEACH_ME_CHECK, FIXED_FINISH])
     graph.add_edge([TEACH_ME_LESSON, TEACH_ME_CHECK], TEACH_ME_JOIN)
     graph.add_edge(TEACH_ME_JOIN, FIXED_FINISH)
+    graph.add_edge(QUIZ_ME_OPEN, QUIZ_ME)
     graph.add_edge(QUIZ_ME, FIXED_FINISH)
     graph.add_edge(FIXED_FINISH, MEMORY_WRITER)
     graph.add_conditional_edges(SCORE_ANSWER, _after_score, [UPDATE_MASTERY, MEMORY_WRITER])

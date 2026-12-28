@@ -187,3 +187,92 @@ Schema is located at `src/civica/db/schema.sql`.
 - `planner_trace`: append-only log of each planner tool call and the halt reason per turn
 - `retrieval_gaps`: append-only log of theme and query for any empty retrievals
 - `displayed_sources`: append-only log of sections displayed to learner in lesson or quiz
+
+
+## Graph Internals
+See the [README](../README.md#learner-graph) for high level diagrams.
+
+The learner graph is built in `src/civica/graph/graph.py`. `route_input` sends each turn to the entry node for its input kind. 
+
+Rules generally shared by the various paths:
+- **Opener node:** each path starts with a node that only opens the turn (sets a new `turn_id` and clears per-turn fields). `TurnRunner` logs `turn_start` when that node finishes, so the id is in the logs before any database read or model call. The openers are listed in `_TURN_OPENERS` (`src/civica/ui/turns.py`).
+- **Trace rows:** each coaching turn writes rows to `planner_trace`. Each step is one row, and the turn ends with exactly one terminal row that has a `halt_reason` and no tool.
+- **End of turn:** every path, including answers, ends at `memory_writer`, which saves the session summary and the turn's token totals.
+
+### Quick button nodes (deterministic, fast)
+
+The **Teach me** and **Quiz me** buttons skip the planner model. Each runs a fixed sequence of nodes (`fixed_path.py`), so a turn makes only the explanation, quiz, and critic calls it needs.
+
+```
+Quiz me:   START ─► quiz_me_open ─► quiz_me ────────────────────────────────────────────────► fixed_finish ─► memory_writer ─► END
+
+Teach me:  START ─► teach_me_open ─► teach_me_pick ─┬─► teach_me_lesson ─┬─► teach_me_join ─► fixed_finish ─► memory_writer ─► END
+                                                    └─► teach_me_check  ─┘                       ▲
+                                                    │                                            │
+                                                    └─ no passages found ────────────────────────┘
+```
+
+**Quiz me**
+- `quiz_me_open` opens the turn.
+- `quiz_me` picks the review theme (`suggest_review_theme`) and generates a 3-question quiz from picked sections: sections not yet shown to the learner first, then the weakest, else a corpus search. The question critic checks each question against the passages it was written from.
+
+**Teach me**
+- `teach_me_open` opens the turn.
+- `teach_me_pick` picks the review theme and one section, then reads that section's passages. With no passages it records a retrieval gap and ends the turn with a short reply.
+- `teach_me_lesson` and `teach_me_check` run in parallel from the same passages: one writes the lesson, the other writes a one-question comprehension check.
+- `teach_me_join` combines them. With no lesson there is no check and the learner gets a short failure reply. A lesson stands even when its check failed.
+
+**Shared**
+- `fixed_finish` records the sections shown in `displayed_sources` and saves the turn as the previous exchange for the next turn.
+- Trace rows use the step name as `tool_name` (`teach_me_pick`, `teach_me_lesson`, `teach_me_check`, or `quiz_me`), then one terminal row with `halt_reason=fixed_path`. The opener nodes write no trace row.
+
+### Planner loop nodes
+
+See high-level diagram of planner loop in Learner Graph section of [README](README.md).
+
+**Nodes Summary**
+- `start_turn` clears the previous turn's messages and per-turn outputs, and resets the model call count.
+- `planner_model` makes one model call and `planner_tools` runs the tools it asked for. The two repeat until the model sends a final message.
+- A fallback lesson is served if the model still asks for tools on its last allowed call (`MAX_PLANNER_STEPS`), or if it tries to write outside the planner's allowlist.
+- `finish_turn` records the sections shown and saves the turn as the previous exchange.
+
+**Nodes Detail**
+A typed message runs the planner subgraph (`build_planner_graph` in `nodes.py`). The planner model decides which tools to call, so the number of model calls varies by turn.
+
+- `start_turn` opens the turn. It clears the previous turn's messages, model call count, and outputs, and adds the learner's message.
+- `planner_model` makes one model call. The system prompt and the previous exchange are added to the call but never stored in state. It routes on the response:
+  - No tool calls: the response text is the reply, and the terminal trace row has `halt_reason=final_message`.
+  - Tool calls on the last allowed model call (`MAX_PLANNER_STEPS` in `src/civica/graph/planner.py`): the turn halts with `max_steps`.
+  - Otherwise the calls go to `planner_tools`.
+- `planner_tools` runs the requested tools (in parallel when one response asks for several). It writes one trace row per call before running it. A tool error (`ValueError` or `ToolException`) goes back to the model as an error message so it can try again.
+- `fallback_lesson` serves a plain lesson on the review theme, using the theme name as the search query, and writes the terminal trace row with the halt reason (`max_steps` or `forbidden_write`).
+- `finish_turn` records the sections shown in `displayed_sources` and saves the turn as the previous exchange.
+
+**Planner tools** (names in `src/civica/graph/tool_names.py`)
+
+| Tool | What it does |
+|------|--------------|
+| `suggest_review_theme` | Suggests the theme to review next: highest exam weight times missing mastery, then past mistakes |
+| `read_learner_state` | Reads the learner's goal, mastery per theme, past mistakes, and last session summary |
+| `retrieve_corpus` | Searches the embedded corpus for a theme and a query |
+| `teach` | Writes a lesson on a focus topic, grounded in the corpus |
+| `generate_quiz` | Generates quiz questions (from the lesson's sections if there is one, else picked sections, else a corpus search), checked by the critic |
+| `record_outcome` | Writes a memory record for the learner |
+
+**Write allowlist:** `record_outcome` may only write the memory kinds in `PLANNER_WRITE_ALLOWLIST` (`src/civica/memory/writer.py`): `mistake_episode` and `session_summary`. Any other kind is refused before the store is touched, and the turn halts with `forbidden_write` and serves the fallback lesson.
+
+### Model and corpus calls
+
+Each model call is tagged with its `ModelCaller` (`src/civica/llm/client.py`), which is how token usage is split by flow.
+
+| Step (node or tool)| Corpus read | Model calls |
+|------|-------------|-------------|
+| `planner_model` (each step) | none | planner |
+| `retrieve_corpus` tool | similarity search | none; results passed to subseqent step |
+| `teach` tool | similarity search | explanation |
+| `generate_quiz` tool | lesson's sections else picked sections else similarity search | quiz, then critic |
+| `fallback_lesson` | similarity search on the theme name | explanation |
+| `teach_me_pick` | section read (fetch entire section by id)| none; results passed to subseqent step |
+| `teach_me_lesson` / `teach_me_check` | uses passages from `teach_me_pick` | explanation / quiz, then critic |
+| `quiz_me` | picked sections, else similarity search | quiz, then critic |
+| `score_answer`, `update_mastery`, `memory_writer` | none | none |
