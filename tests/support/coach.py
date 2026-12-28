@@ -167,13 +167,13 @@ def script_failure(planner_model: ControlledPlannerModel) -> None:
     planner_model.fail_at_call = 1
 
 
-def button_fakes() -> PlannerFakes:
+def button_fakes(content_model_type: type[LessonOrQuizModel] = LessonOrQuizModel) -> PlannerFakes:
     """Fakes for Teach me and Quiz me turns: the picker reads the fake corpus, content calls are answered by kind.
 
     Lessons read LESSON_TEXT; quizzes and checks read the questions a quiz-only turn's first call would.
     """
     store = InMemoryStore()
-    content_model = LessonOrQuizModel(
+    content_model = content_model_type(
         lesson=LESSON_TEXT,
         quiz_reply=default_generation_reply(QUIZ_ONLY_CALL),
         tags=[EXPLANATION_TAG],

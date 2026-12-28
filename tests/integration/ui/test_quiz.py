@@ -1,6 +1,6 @@
 """Integration tests for asking the coach for a quiz and answering its questions."""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Generator
 from string import ascii_uppercase
 
 import pytest
@@ -64,7 +64,13 @@ from tests.support.coach import (
     wait_until,
 )
 from tests.support.logs import UNKNOWN_TURN_ID, events, lines_from, only
-from tests.support.planner import DEFAULT_THEME, ControlledPlannerModel, PlannerFakes, final_message
+from tests.support.planner import (
+    DEFAULT_THEME,
+    ControlledPlannerModel,
+    HeldLessonOrQuizModel,
+    PlannerFakes,
+    final_message,
+)
 from tests.support.ui import (
     INTRO_OPEN_MARKER,
     LOGOUT_MARKER,
@@ -438,6 +444,51 @@ class TestButtonTurns:
         assert button_reply
         await signed_in_user.should_not_see(button_reply)
         assert _learner_bubbles(signed_in_user) == [text]
+
+
+class TestButtonTurnStart:
+    """A button turn logs its start, with its turn id, before its first content call returns."""
+
+    @pytest.fixture()
+    def planner_fakes(self) -> PlannerFakes:
+        return button_fakes(HeldLessonOrQuizModel)
+
+    @pytest.fixture()
+    def held_content_model(self, planner_fakes: PlannerFakes) -> Generator[HeldLessonOrQuizModel, None, None]:
+        model = planner_fakes.content_model
+        assert isinstance(model, HeldLessonOrQuizModel)
+        yield model
+        model.release()
+
+    @pytest.mark.parametrize(("marker", "text", "kind", "via"), _BUTTONS, ids=_BUTTON_IDS)
+    async def test_turn_start_is_logged_while_the_content_call_is_held_and_the_turn_then_finishes(
+        self,
+        signed_in_user: User,
+        held_content_model: HeldLessonOrQuizModel,
+        turn_runner: TurnRunner,
+        learner_id: UserId,
+        app_logs: pytest.LogCaptureFixture,
+        marker: str,
+        text: str,
+        kind: InputKind,
+        via: str,
+    ) -> None:
+        click_marked(signed_in_user, marker)
+        held_content_model.wait_until_held()
+
+        started = events(lines_from(app_logs.records, _TURNS_LOGGER))
+        assert _TURN_START in started, f"no {_TURN_START} line while the content call is held, only {started}"
+        held_start = only(lines_from(app_logs.records, _TURNS_LOGGER), _TURN_START)
+
+        held_content_model.release()
+        wait_for_turn_end(turn_runner, learner_id)
+
+        lines = lines_from(app_logs.records, _TURNS_LOGGER)
+        end = only(lines, _TURN_END)
+        assert only(lines, _TURN_START) == held_start
+        assert held_start["turn_id"] == end["turn_id"] != UNKNOWN_TURN_ID
+        assert (end["status"], end["halt_reason"]) == ("finished", _FIXED_PATH)
+        await see(signed_in_user, text, _BUTTON_QUESTION)
 
 
 # ---------------------------------------------------------------------------

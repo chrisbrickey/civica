@@ -32,10 +32,12 @@ class FixedNode(Protocol):
     def __call__(self, state: "GraphState", runtime: Runtime[PlannerContext]) -> dict[str, object]: ...
 
 
+TEACH_ME_OPEN: Final = "teach_me_open"
 TEACH_ME_PICK: Final = "teach_me_pick"
 TEACH_ME_LESSON: Final = "teach_me_lesson"
 TEACH_ME_CHECK: Final = "teach_me_check"
 TEACH_ME_JOIN: Final = "teach_me_join"
+QUIZ_ME_OPEN: Final = "quiz_me_open"
 QUIZ_ME: Final = "quiz_me"
 FIXED_FINISH: Final = "fixed_finish"
 
@@ -77,12 +79,19 @@ def _end_turn(
     return {"tool_calls": calls, "reply": reply, "halt_reason": HaltReason.FIXED_PATH, "passages": []}
 
 
+def make_teach_me_open(deps: PlannerDeps) -> FixedNode:
+    def teach_me_open(state: "GraphState", runtime: Runtime[PlannerContext]) -> dict[str, object]:
+        """Open the turn before any read, so its id is logged first."""
+        return _open_turn()
+
+    return teach_me_open
+
+
 def make_teach_me_pick(deps: PlannerDeps) -> FixedNode:
     def teach_me_pick(state: "GraphState", runtime: Runtime[PlannerContext]) -> dict[str, object]:
-        """Open the turn, pick the review theme and one section, and read its passages."""
+        """Pick the review theme and one section, and read its passages."""
         user_id = runtime.context.user_id
-        update = _open_turn()
-        turn_id = str(update["turn_id"])
+        turn_id = state["turn_id"]
         theme = suggest_review_theme(user_id, store=deps.store)
         picked = pick_theme_sections(deps, user_id, theme, 1).refs
         ref: SourceRef | None = picked[0] if picked else None
@@ -92,8 +101,8 @@ def make_teach_me_pick(deps: PlannerDeps) -> FixedNode:
         trace_step(deps, runtime, turn_id, _PICK_STEP, call=call)
         if not passages:
             deps.trace.record_gap(RetrievalGap(theme=theme, query=section or theme.display_name_fr))
-            return update | _end_turn(deps, runtime, turn_id, [call], _NOTHING_TO_TEACH_REPLY)
-        return update | {"tool_calls": [call], "passages": passages}
+            return _end_turn(deps, runtime, turn_id, [call], _NOTHING_TO_TEACH_REPLY)
+        return {"tool_calls": [call], "passages": passages}
 
     return teach_me_pick
 
@@ -152,12 +161,19 @@ def make_teach_me_join(deps: PlannerDeps) -> FixedNode:
     return teach_me_join
 
 
+def make_quiz_me_open(deps: PlannerDeps) -> FixedNode:
+    def quiz_me_open(state: "GraphState", runtime: Runtime[PlannerContext]) -> dict[str, object]:
+        """Open the turn before any model call, so its id is logged first."""
+        return _open_turn()
+
+    return quiz_me_open
+
+
 def make_quiz_me(deps: PlannerDeps) -> FixedNode:
     def quiz_me(state: "GraphState", runtime: Runtime[PlannerContext]) -> dict[str, object]:
-        """Open the turn and generate a quiz on the review theme from picked sections."""
+        """Generate a quiz on the review theme from picked sections, in the turn already open."""
         user_id = runtime.context.user_id
-        update = _open_turn()
-        turn_id = str(update["turn_id"])
+        turn_id = state["turn_id"]
         theme = suggest_review_theme(user_id, store=deps.store)
         call = ToolCall(QUIZ_ME, {"theme": theme.slug, "n": FIXED_QUIZ_SIZE})
         trace_step(deps, runtime, turn_id, 0, call=call)
@@ -165,9 +181,9 @@ def make_quiz_me(deps: PlannerDeps) -> FixedNode:
             deps, user_id, theme, FIXED_QUIZ_SIZE, lesson=None, previous=state.get("previous_exchange"), turn_id=turn_id
         )
         if outcome.quiz is None:
-            return update | _end_turn(deps, runtime, turn_id, [call], _QUIZ_FAILED_REPLY)
+            return _end_turn(deps, runtime, turn_id, [call], _QUIZ_FAILED_REPLY)
         shown = {"quiz_questions": list(outcome.quiz.questions), "quiz_grounding": outcome.quiz.grounding}
-        return update | _end_turn(deps, runtime, turn_id, [call], _QUIZ_READY_REPLY) | shown
+        return _end_turn(deps, runtime, turn_id, [call], _QUIZ_READY_REPLY) | shown
 
     return quiz_me
 
